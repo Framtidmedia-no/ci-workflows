@@ -1,11 +1,41 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["local>Framtidmedia-no/renovate-config"],
+  "description": "Frittstående konfig: dette repoet er offentlig, og Renovate kan ikke lese den private preseten Framtidmedia-no/renovate-config herfra (#31). Reglene under er den delen av preseten som gjelder GitHub Actions. Endres kadens eller pinning i preseten, endres den her også.",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests", ":disableDependencyDashboard"],
+  "timezone": "Europe/Oslo",
+  "schedule": ["before 6am on the first day of the month"],
+  "labels": ["dependencies"],
+  "prConcurrentLimit": 10,
+  "minimumReleaseAge": "3 days",
+  "ignoreTests": false,
   "packageRules": [
+    {
+      "description": "Minor og patch samles i én PR.",
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "minor and patch updates"
+    },
+    {
+      "description": "Pinning av actions til full commit-SHA går utenom månedlig schedule.",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["pin", "pinDigest"],
+      "schedule": ["at any time"],
+      "minimumReleaseAge": "0 days",
+      "groupName": "pin github actions"
+    },
+    {
+      "description": "Majors kommer som én PR per pakke.",
+      "matchUpdateTypes": ["major"],
+      "labels": ["dependencies", "major"]
+    },
     {
       "description": "Kjede-repo (FRA-1818): Renovate-PR-er her skal gjennomgås, ikke automerges. Det er kildene alle andre repoer henter fra.",
       "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
       "automerge": false
     }
-  ]
+  ],
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "labels": ["security"],
+    "schedule": ["at any time"]
+  }
 }

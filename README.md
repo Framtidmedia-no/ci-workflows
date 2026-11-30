@@ -1,8 +1,8 @@
 # ci-workflows
 
 Felles, gjenbrukbare GitHub Actions-workflows for Framtidmedia-no, Gange-Rolv-AS og frlund3.
-Repoet er **offentlig** fordi reusable workflows må være det for å kalles på tvers av organisasjoner
-(samme modell som [renovate-config](https://github.com/Framtidmedia-no/renovate-config)).
+Repoet er **offentlig** fordi reusable workflows må være det for å kalles på tvers av organisasjoner.
+`renovate-config` er privat, så `renovate.json` her er frittstående og arver ikke preseten (#31).
 
 ## lint-gate.yml — Lint-port
 
