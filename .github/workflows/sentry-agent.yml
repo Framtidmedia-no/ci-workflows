@@ -202,7 +202,7 @@ jobs:
         id: tak_fm
         if: steps.oppslag.outputs.kjor == 'true'
         continue-on-error: true
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.FRAMTID_AGENT_APP_ID }}
           private-key: ${{ secrets.FRAMTID_AGENT_APP_KEY }}
@@ -212,7 +212,7 @@ jobs:
         id: tak_he
         if: steps.oppslag.outputs.kjor == 'true'
         continue-on-error: true
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.FRAMTID_AGENT_APP_ID }}
           private-key: ${{ secrets.FRAMTID_AGENT_APP_KEY }}
@@ -222,7 +222,7 @@ jobs:
         id: tak_ku
         if: steps.oppslag.outputs.kjor == 'true'
         continue-on-error: true
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.FRAMTID_AGENT_APP_ID }}
           private-key: ${{ secrets.FRAMTID_AGENT_APP_KEY }}
@@ -232,7 +232,7 @@ jobs:
         id: tak_fr
         if: steps.oppslag.outputs.kjor == 'true'
         continue-on-error: true
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.FRAMTID_AGENT_APP_ID }}
           private-key: ${{ secrets.FRAMTID_AGENT_APP_KEY }}
@@ -370,7 +370,7 @@ jobs:
         if: steps.finn.outputs.kjor == 'true'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
           no-cache: true
       - name: Installer Claude Code og actionens avhengigheter (før egress-sperren)
         id: claudecode
@@ -389,7 +389,7 @@ jobs:
       # api.linear.app: Linear-steget etter Claude.
       - name: Begrens utgående trafikk
         if: steps.finn.outputs.kjor == 'true'
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: block
           allowed-endpoints: >-
@@ -401,7 +401,7 @@ jobs:
         id: claude
         if: steps.finn.outputs.kjor == 'true'
         continue-on-error: true
-        uses: anthropics/claude-code-action@61a9c274fa7110a66dfafc1bbbced03833eb25fe # v1.0.269
+        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
         env:
           # Ingen telemetri, feilrapportering eller autooppdatering: bare api.anthropic.com er åpen.
           DISABLE_TELEMETRY: '1'
@@ -618,7 +618,7 @@ jobs:
         id: bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
           no-cache: true
       - name: Installer Claude Code og actionens avhengigheter (før egress-sperren)
         id: claudecode
@@ -634,7 +634,7 @@ jobs:
       # Blokk-modus fra her. api.anthropic.com: modellen. api.github.com: actionen lager en Octokit med github_token
       # (contents: read) i agent-modus og leser repo-/hendelsesdata derfra. Ingen github.com, nedlastingsverter eller npm.
       - name: Begrens utgående trafikk
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: block
           allowed-endpoints: >-
@@ -646,7 +646,7 @@ jobs:
       - name: Claude-fiks
         id: claude
         continue-on-error: true
-        uses: anthropics/claude-code-action@61a9c274fa7110a66dfafc1bbbced03833eb25fe # v1.0.269
+        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
         env:
           # Ingen telemetri, feilrapportering eller autooppdatering: bare api.anthropic.com er åpen.
           DISABLE_TELEMETRY: '1'
@@ -858,7 +858,7 @@ jobs:
 
       - name: App-token (bare dette repoet)
         id: app
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.FRAMTID_AGENT_APP_ID }}
           private-key: ${{ secrets.FRAMTID_AGENT_APP_KEY }}
@@ -931,7 +931,7 @@ jobs:
       - name: App-token (bare dette repoet)
         id: app
         if: needs.publiser.outputs.pr_nummer != ''
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.FRAMTID_AGENT_APP_ID }}
           private-key: ${{ secrets.FRAMTID_AGENT_APP_KEY }}
