@@ -42,11 +42,11 @@ jobs:
     timeout-minutes: 5
     steps:
       # Fase 1: ingen steg skal kunne gjøre jobben rød (heller ikke en ugyldig ci-ref eller nettfeil).
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         continue-on-error: true
         with:
           persist-credentials: false
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         continue-on-error: true
         with:
           repository: Framtidmedia-no/ci-workflows
