@@ -13,6 +13,11 @@
 #       with:
 #         ci-ref: <samme sha, 40 tegn>
 #         register: <registerfil>.json
+#       secrets:
+#         DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
+#         SUPABASE_BOT_TOKEN: ${{ secrets.SUPABASE_BOT_TOKEN }}
+#         SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+#         KUMA_PUSH_URL: ${{ secrets.KUMA_PUSH_URL }}
 name: Doppler-synk
 
 on:
@@ -46,14 +51,15 @@ on:
         description: Navnet på GitHub-environmentet som holder secrets (hver instans har sitt eget)
         type: string
         default: doppler-synk
-    # Navnene må deklareres her for at miljø-secretene skal nå `secrets.*` i en gjenbrukbar workflow
-    # (uten dette er de tomme, verifisert 03.12.2026). Calleren sender dem ikke: jobben har
-    # `environment`, og da brukes miljøets verdier.
+    # Kalleren MÅ sende secretene med navn (`DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}` osv., aldri inherit).
+    # GitHub: en miljø-secret som kalleren ikke sender, blir tom streng i den kalte workflowen, uten feil.
+    # Navnet kan sendes selv om secreten bare finnes i miljøet; verdien hentes fra `environment` i jobben under.
+    # required: true gjør at en kaller som glemmer tokenene, feiler før jobben starter.
     secrets:
       DOPPLER_TOKEN:
-        required: false
+        required: true
       SUPABASE_BOT_TOKEN:
-        required: false
+        required: true
       SLACK_WEBHOOK_URL:
         required: false
       KUMA_PUSH_URL:
