@@ -20,9 +20,15 @@ export async function hentVerdi(fetchFn, token, ref) {
   url.searchParams.set('config', config)
   url.searchParams.set('name', navn)
 
-  const res = await fetchFn(url.toString(), {
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-  })
+  let res
+  try {
+    res = await fetchFn(url.toString(), {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+    })
+  } catch {
+    // Feilen fra fetch kan sitere URL/headers (token), så den kastes ikke videre (heller ikke som cause).
+    throw new Error(`Doppler-kall feilet for ${ref}`)
+  }
   // Svarteksten leses ikke inn i meldingen: den kan ekko token eller verdi.
   if (!res.ok) throw new Error(`Doppler svarte ${res.status} for ${ref}`)
 

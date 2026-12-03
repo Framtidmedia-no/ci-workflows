@@ -488,7 +488,7 @@ const authEpostMal = {
  * Fake fetch for auth-epost. `resendSvar(adresse, n)` gir last_event for n-te poll (null = ikke funnet ennå).
  * `invite`/`slett` gir status for de to Supabase-kallene.
  */
-function authEpostFetch({ resendSvar, invite = 200, slett = 200 }) {
+function authEpostFetch({ resendSvar, invite = 200, slett = 200, toForm = (a) => a }) {
   const kall = []
   let adresse
   let polls = 0
@@ -513,7 +513,7 @@ function authEpostFetch({ resendSvar, invite = 200, slett = 200 }) {
       polls += 1
       const ev = resendSvar(adresse, polls)
       const data = [{ id: 'annen', to: ['noen@eksempel.test'], last_event: 'delivered' }]
-      if (ev) data.push({ id: 'e-1', to: [adresse], last_event: ev, html: V_VERDI })
+      if (ev) data.push({ id: 'e-1', to: [toForm(adresse)], last_event: ev, html: V_VERDI })
       return { ok: true, status: 200, json: async () => ({ data }) }
     }
     throw new Error(`uventet url ${url}`)
@@ -648,4 +648,89 @@ test('captcha feiler ved ugyldig JSON uten å lekke', async () => {
   const r = await verifiser(fn, captchaMal, { verdi: V_VERDI, dopplerToken: TOKEN })
   assert.equal(r.ok, false)
   utenLekkasje(r)
+})
+
+// ---------- Verifiseringer: fix-runde 1 ----------
+
+test('auth-epost avslutter med venteMs og intervallMs som NaN', async () => {
+  const f = authEpostFetch({ resendSvar: () => 'sent' })
+  const klokke = falskKlokke()
+  const ctx = { ...authCtx(klokke), venteMs: NaN, intervallMs: NaN }
+  const r = await verifiser(f.fn, authEpostMal, ctx)
+  assert.equal(r.ok, false)
+  // Standardverdiene brukes: 120 000 ms frist, 5 000 ms intervall.
+  assert.match(r.detalj, /120000 ms/)
+  const polls = f.kall.filter((k) => k.url.startsWith('https://api.resend.com')).length
+  assert.ok(polls > 1 && polls <= 30, `polls: ${polls}`)
+  assert.equal(f.kall.filter((k) => k.init.method === 'DELETE').length, 1)
+})
+
+test('auth-epost avslutter også med ugyldige tall som 0, -1 og Infinity', async () => {
+  for (const [venteMs, intervallMs] of [[0, 0], [-1, -1], [Infinity, Infinity], ['50', '5']]) {
+    const f = authEpostFetch({ resendSvar: () => 'sent' })
+    const r = await verifiser(f.fn, authEpostMal, { ...authCtx(falskKlokke()), venteMs, intervallMs })
+    assert.equal(r.ok, false)
+    assert.match(r.detalj, /120000 ms/)
+  }
+})
+
+test('hentVerdi lekker ikke når fetch kaster med token i meldingen', async () => {
+  const fn = async () => {
+    throw new Error(`ECONNRESET Authorization: Bearer ${TOKEN}`)
+  }
+  await assert.rejects(
+    () => hentVerdi(fn, TOKEN, 'framtid-crm/prd/WEBHOOK_SECRET'),
+    (e) => {
+      assert.equal(e.message, 'Doppler-kall feilet for framtid-crm/prd/WEBHOOK_SECRET')
+      assert.ok(!e.message.includes(TOKEN))
+      assert.equal(e.cause, undefined)
+      return true
+    },
+  )
+  // Samme feil gjennom auth-epost: detalj får bare den faste meldingen.
+  const r = await verifiser(fn, authEpostMal, authCtx(falskKlokke()))
+  assert.equal(r.ok, false)
+  assert.match(r.detalj, /Doppler-kall feilet for gr-catering\/prd\/SERVICE_ROLE/)
+  utenLekkasje(r)
+})
+
+test('auth-epost viser mulig gjenglemt testbruker når invite-kallet kaster', async () => {
+  const f = authEpostFetch({ resendSvar: () => 'delivered' })
+  const kastende = async (url, init) => {
+    if (url.endsWith('/auth/v1/invite')) {
+      f.fn(url, init) // registrerer adressen i fakeen
+      throw new Error(`socket hang up ${V_SERVICE_ROLE}`)
+    }
+    return f.fn(url, init)
+  }
+  const r = await verifiser(kastende, authEpostMal, authCtx(falskKlokke()))
+  assert.equal(r.ok, false)
+  assert.ok(r.detalj.includes(`mulig gjenglemt testbruker ${f.adresse()}`), r.detalj)
+  assert.equal(f.kall.filter((k) => k.init.method === 'DELETE').length, 0)
+  utenLekkasje(r)
+})
+
+test('auth-epost bruker små bokstaver i adressen og matcher Resend uansett store/små', async () => {
+  const mal = { ...authEpostMal, id: 'Catering-SMTP' }
+  const f = authEpostFetch({ resendSvar: () => 'delivered', toForm: (a) => a.toUpperCase() })
+  const r = await verifiser(f.fn, mal, authCtx(falskKlokke()))
+  assert.equal(r.ok, true, r.detalj)
+  assert.match(f.adresse(), /^delivered\+synk-catering-smtp-\d+@resend\.dev$/)
+})
+
+test('captcha avviser Cloudflare test-secrets uten å kalle fetch', async () => {
+  for (const verdi of ['1x0000000000000000000000000000000AA', '2x0000000000000000000000000000000AA', '3x0000000000000000000000000000000AA']) {
+    const { fn, kall } = captchaFetch(['invalid-input-response'])
+    const r = await verifiser(fn, captchaMal, { verdi, dopplerToken: TOKEN })
+    assert.equal(r.ok, false)
+    assert.equal(r.detalj, 'Cloudflare test-secret')
+    assert.equal(kall.length, 0)
+  }
+})
+
+test('http gir ok:false når forvent ikke er en liste', async () => {
+  const mal = httpMal(undefined)
+  const r = await verifiser(async () => ({ ok: true, status: 200 }), mal, { verdi: V_VERDI, dopplerToken: TOKEN })
+  assert.equal(r.ok, false)
+  assert.match(r.detalj, /forvent/)
 })

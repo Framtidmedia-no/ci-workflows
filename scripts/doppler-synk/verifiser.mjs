@@ -13,6 +13,13 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const STANDARD_VENTE_MS = 120_000
 const STANDARD_INTERVALL_MS = 5_000
 
+// Bare endelige, positive tall godtas; alt annet (NaN, Infinity, 0, tekst) gir standardverdien,
+// så pollingen alltid har en frist og et intervall og aldri går i evig løkke.
+const positivtTall = (x, standard) => (Number.isFinite(x) && x > 0 ? x : standard)
+
+// Cloudflares offisielle test-secrets for Turnstile (1x0000…, 2x0000…, 3x0000…) skal aldri i prod.
+const CF_TEST_SECRET = /^[123]x0000/
+
 // Resend-hendelser som betyr at e-posten ikke kom fram. Alt annet enn `delivered` og disse
 // (queued, sent, scheduled …) betyr «vent litt til».
 const RESEND_FEIL = new Set(['bounced', 'delayed', 'complained', 'failed', 'suppressed', 'canceled'])
@@ -55,11 +62,15 @@ async function verifiserHttp(fetchFn, v, ctx) {
   }
   // 401 betyr feil nøkkel, uansett hva registeret sier.
   if (res.status === 401) return { ok: false, detalj: 'HTTP 401 (avvist nøkkel)' }
-  const ok = Array.isArray(v.forvent) && v.forvent.includes(res.status)
+  if (!Array.isArray(v.forvent)) return { ok: false, detalj: `HTTP ${res.status}, forvent mangler i registeret` }
+  const ok = v.forvent.includes(res.status)
   return { ok, detalj: ok ? `verifisert ${res.status}` : `HTTP ${res.status}, forventet ${v.forvent.join('/')}` }
 }
 
 async function verifiserCaptcha(fetchFn, ctx) {
+  if (typeof ctx.verdi === 'string' && CF_TEST_SECRET.test(ctx.verdi)) {
+    return { ok: false, detalj: 'Cloudflare test-secret' }
+  }
   const body = new URLSearchParams({ secret: ctx.verdi, response: 'ugyldig' })
   let res
   try {
@@ -89,8 +100,8 @@ async function verifiserAuthEpost(fetchFn, mal, v, ctx) {
   const ref = mal.mal?.ref
   const naa = ctx.naa ?? Date.now
   const sov = ctx.sov ?? standardSov
-  const venteMs = ctx.venteMs ?? STANDARD_VENTE_MS
-  const intervallMs = ctx.intervallMs ?? STANDARD_INTERVALL_MS
+  const venteMs = positivtTall(ctx.venteMs, STANDARD_VENTE_MS)
+  const intervallMs = positivtTall(ctx.intervallMs, STANDARD_INTERVALL_MS)
 
   let serviceRole
   let resendNokkel
@@ -98,7 +109,7 @@ async function verifiserAuthEpost(fetchFn, mal, v, ctx) {
     serviceRole = await hentVerdi(fetchFn, ctx.dopplerToken, v.service_role)
     resendNokkel = await hentVerdi(fetchFn, ctx.dopplerToken, v.resend)
   } catch (e) {
-    // hentVerdi sine meldinger har bare status og ref.
+    // hentVerdi kaster bare egne meldinger med status og ref (fetch-feil pakkes inn i doppler.mjs).
     return { ok: false, detalj: `henting av verifiseringsnøkler feilet: ${e.message}` }
   }
 
@@ -109,7 +120,10 @@ async function verifiserAuthEpost(fetchFn, mal, v, ctx) {
     'Content-Type': 'application/json',
     Accept: 'application/json',
   }
-  const adresse = `delivered+synk-${mal.id}-${naa()}@resend.dev`
+  // Små bokstaver: Supabase lagrer e-post i små bokstaver, og Resend-treffet skal ikke avhenge av det.
+  const adresse = `delivered+synk-${mal.id}-${naa()}@resend.dev`.toLowerCase()
+  // Adressen er ikke hemmelig; den vises når brukeren kan ha blitt opprettet uten at vi fikk id.
+  const gjenglemt = `mulig gjenglemt testbruker ${adresse}`
 
   let brukerId
   let resultat
@@ -123,7 +137,7 @@ async function verifiserAuthEpost(fetchFn, mal, v, ctx) {
           body: JSON.stringify({ email: adresse }),
         })
       } catch {
-        return { ok: false, detalj: `invite-kallet feilet (nettverk) for ${ref}` }
+        return { ok: false, detalj: `invite-kallet feilet (nettverk) for ${ref}; ${gjenglemt}` }
       }
       // Id hentes også ved feilstatus, så en eventuelt opprettet bruker blir slettet.
       try {
@@ -133,7 +147,7 @@ async function verifiserAuthEpost(fetchFn, mal, v, ctx) {
         // Ugyldig JSON: ingen id, og ingen svartekst i meldingen.
       }
       if (!res.ok) return { ok: false, detalj: `invite svarte ${res.status} for ${ref}` }
-      if (!brukerId) return { ok: false, detalj: `invite-svaret manglet bruker-id for ${ref}` }
+      if (!brukerId) return { ok: false, detalj: `invite-svaret manglet bruker-id for ${ref}; ${gjenglemt}` }
       return ventPaaLevering(fetchFn, resendNokkel, adresse, { naa, sov, venteMs, intervallMs })
     })()
   } finally {
@@ -180,7 +194,7 @@ async function ventPaaLevering(fetchFn, resendNokkel, adresse, { naa, sov, vente
         svar = null
       }
       const liste = Array.isArray(svar?.data) ? svar.data : []
-      const epost = liste.find((e) => (Array.isArray(e?.to) ? e.to : [e?.to]).includes(adresse))
+      const epost = liste.find((e) => (Array.isArray(e?.to) ? e.to : [e?.to]).some((t) => typeof t === 'string' && t.toLowerCase() === adresse))
       if (epost) {
         if (epost.last_event === 'delivered') return { ok: true, detalj: 'invite-e-post levert (delivered)' }
         if (RESEND_FEIL.has(epost.last_event)) {
