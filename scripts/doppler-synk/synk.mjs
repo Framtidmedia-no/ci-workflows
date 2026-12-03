@@ -19,7 +19,7 @@
 // --bare-id (settes av skriv_auth i workflowen): filteret må være en mål-id i registeret, aldri en ref.
 // Env: DOPPLER_TOKEN, SUPABASE_BOT_TOKEN, SLACK_WEBHOOK_URL, KUMA_PUSH_URL.
 // Valgfritt (alle eller ingen): SUPABASE_OAUTH_CLIENT_ID, SUPABASE_OAUTH_CLIENT_SECRET, SUPABASE_OAUTH_REFRESH_TOKEN
-// og SUPABASE_OAUTH_REFRESH_DOPPLER ('prosjekt/config/NAVN'). Da skrives Auth med et access token fra
+// og SYNK_ROTERING_DOPPLER_REF ('prosjekt/config/NAVN'). Da skrives Auth med et access token fra
 // OAuth-appen (scope bare Auth), hentet bare når et Auth-mål faktisk skal skrives. Roterer Supabase
 // refresh tokenet, lagres det nye i Doppler med DOPPLER_SKRIV_TOKEN før noe Auth skrives.
 // SUPABASE_BOT_TOKEN er instansens scopede org-token (ett per Supabase-organisasjon). Det får 403 på
@@ -256,7 +256,7 @@ export async function main(argv, deps = {}) {
     ut = (s) => console.log(s),
     feil = (s) => console.error(s),
   } = deps
-  const OAUTH_ENV = ['SUPABASE_OAUTH_CLIENT_ID', 'SUPABASE_OAUTH_CLIENT_SECRET', 'SUPABASE_OAUTH_REFRESH_TOKEN', 'SUPABASE_OAUTH_REFRESH_DOPPLER']
+  const OAUTH_ENV = ['SUPABASE_OAUTH_CLIENT_ID', 'SUPABASE_OAUTH_CLIENT_SECRET', 'SUPABASE_OAUTH_REFRESH_TOKEN', 'SYNK_ROTERING_DOPPLER_REF']
   const hemmelige = [
     env.DOPPLER_TOKEN,
     env.SUPABASE_BOT_TOKEN,
@@ -375,7 +375,7 @@ export async function main(argv, deps = {}) {
         steg = 'lagre rotert refresh token'
         if (!env.DOPPLER_SKRIV_TOKEN) throw new Error('Supabase roterte refresh token, men DOPPLER_SKRIV_TOKEN mangler; nytt samtykke kan trenges')
         try {
-          await lagreIDoppler(vernet, env.DOPPLER_SKRIV_TOKEN, env.SUPABASE_OAUTH_REFRESH_DOPPLER, nyttRefreshToken)
+          await lagreIDoppler(vernet, env.DOPPLER_SKRIV_TOKEN, env.SYNK_ROTERING_DOPPLER_REF, nyttRefreshToken)
         } catch (e) {
           throw new Error(`Rotert refresh token ble ikke lagret i Doppler (${feilTekst(e)}); nytt samtykke kan trenges`)
         }
