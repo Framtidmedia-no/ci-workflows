@@ -111,6 +111,8 @@ jobs:
       - name: Oppdag pakkebehandler
         id: pm
         shell: bash
+        env:
+          INPUT_PNPM_VERSION: ${{ inputs.pnpm-version }}
         run: |
           if [ -f pnpm-lock.yaml ]; then
             echo "pm=pnpm" >> "$GITHUB_OUTPUT"
@@ -129,7 +131,7 @@ jobs:
           elif [ -f .node-version ]; then echo "node-file=.node-version" >> "$GITHUB_OUTPUT"
           else echo "node-file=" >> "$GITHUB_OUTPUT"; fi
           if grep -q '"packageManager"' package.json; then echo "pnpm-version=" >> "$GITHUB_OUTPUT"
-          else echo "pnpm-version=${{ inputs.pnpm-version }}" >> "$GITHUB_OUTPUT"; fi
+          else echo "pnpm-version=$INPUT_PNPM_VERSION" >> "$GITHUB_OUTPUT"; fi
 
       - name: Sett opp pnpm
         if: steps.pm.outputs.pm == 'pnpm'
@@ -347,9 +349,12 @@ jobs:
         if: inputs.typecheck
         shell: bash
         working-directory: ${{ inputs.working-directory }}
+        env:
+          INPUT_TYPECHECK_COMMAND: ${{ inputs.typecheck-command }}
+          RUN: ${{ steps.pm.outputs.run }}
         run: |
-          if [ -n "${{ inputs.typecheck-command }}" ]; then
-            ${{ inputs.typecheck-command }}
+          if [ -n "$INPUT_TYPECHECK_COMMAND" ]; then
+            $INPUT_TYPECHECK_COMMAND
           else
-            ${{ steps.pm.outputs.run }} tsc --noEmit
+            $RUN tsc --noEmit
           fi
