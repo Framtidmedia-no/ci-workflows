@@ -5,6 +5,7 @@
 // service role-nøkkelen, Resend-nøkkelen, e-postinnhold eller token. Svartekster leses aldri
 // inn i meldinger, og feil fra fetch/JSON kastes ikke videre (heller ikke som cause).
 import { hentVerdi } from './doppler.mjs'
+import { gyldigRydd } from './register.mjs'
 
 const TURNSTILE_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify'
 const RESEND_EMAILS_URL = 'https://api.resend.com/emails?limit=100'
@@ -158,9 +159,67 @@ async function verifiserAuthEpost(fetchFn, mal, v, ctx) {
     if (brukerId) {
       const slettet = await slettBruker(fetchFn, base, supaHeaders, brukerId)
       if (!slettet.ok) resultat = { ok: false, detalj: `${resultat?.detalj ?? 'avbrutt'}; ${slettet.detalj}` }
+      // Rader triggerne laget for testbrukeren, og som ikke forsvant med den. Kjøres etter
+      // brukerslettingen, så rader med FK mot brukeren allerede er borte.
+      if (v.rydd !== undefined) {
+        const ryddet = await ryddTestrader(fetchFn, ctx.supabaseToken, ref, v.rydd, adresse)
+        resultat = ryddet.ok
+          ? { ok: resultat?.ok === true, detalj: `${resultat?.detalj ?? 'avbrutt'}; ${ryddet.detalj}` }
+          : { ok: false, detalj: `${resultat?.detalj ?? 'avbrutt'}; ${ryddet.detalj}` }
+      }
     }
   }
   return resultat
+}
+
+/**
+ * Sletter radene i hver `rydd`-tabell der kolonnen er testadressen. Adressen sendes som parameter $1,
+ * aldri i SQL-teksten. Treffer mer enn én rad, slettes ingenting i den tabellen (én spørring: tellingen
+ * og slettingen ser samme snapshot), og målet feiler. Svartekst leses aldri inn i detalj.
+ */
+async function ryddTestrader(fetchFn, supabaseToken, ref, rydd, adresse) {
+  // Forsvar i dybden: registeret er validert, men identifikatorene går inn i SQL.
+  if (!gyldigRydd(rydd)) return { ok: false, detalj: 'opprydding avvist: ugyldig verifiser.rydd' }
+  if (typeof supabaseToken !== 'string' || supabaseToken === '') {
+    return { ok: false, detalj: `opprydding ikke kjørt for ${ref}: Supabase-token mangler; mulig gjenglemt testrad ${adresse}` }
+  }
+  const url = `https://api.supabase.com/v1/projects/${encodeURIComponent(ref)}/database/query`
+  const deler = []
+  for (const { tabell, kolonne } of rydd) {
+    const [skjema, navn] = tabell.split('.')
+    const kilde = `${skjema}."${navn}"`
+    const sql =
+      `with t as (select count(*)::int as totalt from ${kilde} where lower("${kolonne}") = $1::text), ` +
+      `d as (delete from ${kilde} where lower("${kolonne}") = $1::text and (select totalt from t) <= 1 returning 1) ` +
+      `select (select totalt from t) as totalt, (select count(*)::int from d) as slettet`
+    let res
+    try {
+      res = await fetchFn(url, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${supabaseToken}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ query: sql, parameters: [adresse] }),
+      })
+    } catch {
+      return { ok: false, detalj: `opprydding i ${tabell} feilet (nettverk); mulig gjenglemt testrad ${adresse}` }
+    }
+    if (!res.ok) return { ok: false, detalj: `opprydding i ${tabell} feilet (${res.status}); mulig gjenglemt testrad ${adresse}` }
+    let rader
+    try {
+      rader = await res.json()
+    } catch {
+      rader = null
+    }
+    const rad = Array.isArray(rader) && rader.length === 1 ? rader[0] : null
+    const totalt = rad?.totalt
+    const slettet = rad?.slettet
+    if (!Number.isInteger(totalt) || !Number.isInteger(slettet)) {
+      return { ok: false, detalj: `opprydding i ${tabell}: ugyldig svar; mulig gjenglemt testrad ${adresse}` }
+    }
+    if (totalt > 1) return { ok: false, detalj: `opprydding i ${tabell}: ${totalt} rader traff, ingenting slettet` }
+    if (slettet !== totalt) return { ok: false, detalj: `opprydding i ${tabell}: slettet ${slettet} av ${totalt}` }
+    deler.push(`${tabell}: ${slettet}`)
+  }
+  return { ok: true, detalj: `ryddet ${deler.join(', ')}` }
 }
 
 async function slettBruker(fetchFn, base, headers, brukerId) {
