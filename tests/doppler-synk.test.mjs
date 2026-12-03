@@ -605,13 +605,19 @@ const authEpostMal = {
  * Fake fetch for auth-epost. `resendSvar(adresse, n)` gir last_event for n-te poll (null = ikke funnet ennå).
  * `invite`/`slett` gir status for de to Supabase-kallene.
  */
-function authEpostFetch({ resendSvar, invite = 200, slett = 200, toForm = (a) => a }) {
+function authEpostFetch({ resendSvar, invite = 200, slett = 200, toForm = (a) => a, rydd = () => ({ status: 200, rader: [{ totalt: 1, slettet: 1 }] }) }) {
   const kall = []
   let adresse
   let polls = 0
   const fn = async (url, init = {}) => {
     kall.push({ url, init })
     const u = new URL(url)
+    // Opprydding av testrader som triggerne lager (verifiser.rydd), via Management API.
+    if (u.hostname === 'api.supabase.com' && u.pathname.endsWith('/database/query')) {
+      const { query, parameters } = JSON.parse(init.body)
+      const svar = rydd(query, parameters)
+      return { ok: svar.status < 300, status: svar.status, json: async () => svar.rader ?? { message: `${query} ${V_SERVICE_ROLE}` } }
+    }
     if (u.hostname === 'api.doppler.com') {
       const navn = u.searchParams.get('name')
       const verdi = navn === 'SERVICE_ROLE' ? V_SERVICE_ROLE : V_RESEND
@@ -1665,4 +1671,158 @@ test('doppler-synk.yml: ci-ref må være en full commit-SHA', () => {
   for (const ref of ['main', '', 'A'.repeat(40), 'a'.repeat(39), 'a'.repeat(41), `${sha}\n`, 'refs/heads/main', `x${sha}`]) {
     assert.equal(kjorGuard({ CI_REF: ref }, 'Valider ci-ref').kode, 1, JSON.stringify(ref))
   }
+})
+
+// ---------- Opprydding av testrader (verifiser.rydd) ----------
+
+const RYDD = [{ tabell: 'public.customers', kolonne: 'email' }]
+const ryddMal = { ...authEpostMal, verifiser: { ...authEpostMal.verifiser, rydd: RYDD } }
+const ryddCtx = (klokke) => ({ ...authCtx(klokke), supabaseToken: S_SB_TOKEN })
+const ryddKall = (f) => f.kall.filter((k) => erUrl(k.url, 'api.supabase.com', `/v1/projects/${V_REF}/database/query`))
+
+test('validerRegister godtar verifiser.rydd på auth-epost', () => {
+  const reg = gyldig()
+  reg.mal[1].verifiser.rydd = [{ tabell: 'public.customers', kolonne: 'email' }, { tabell: 'public.kunde_logg', kolonne: 'epost_2' }]
+  assert.deepEqual(validerRegister(reg, refs), { ok: true, feil: [] })
+})
+
+test('validerRegister avviser ugyldig verifiser.rydd', () => {
+  const ugyldige = [
+    [],
+    'public.customers',
+    [{ tabell: 'auth.users', kolonne: 'email' }],
+    [{ tabell: 'customers', kolonne: 'email' }],
+    [{ tabell: 'public.customers; drop table x', kolonne: 'email' }],
+    [{ tabell: 'public."customers"', kolonne: 'email' }],
+    [{ tabell: 'public.Customers', kolonne: 'email' }],
+    [{ tabell: 'public.customers', kolonne: 'email) or (true' }],
+    [{ tabell: 'public.customers', kolonne: '' }],
+    [{ tabell: 'public.customers', kolonne: 'email', hvor: '1=1' }],
+    [null],
+    Array.from({ length: 6 }, (_, i) => ({ tabell: `public.t${i}`, kolonne: 'email' })),
+  ]
+  for (const rydd of ugyldige) {
+    const reg = gyldig()
+    reg.mal[1].verifiser.rydd = rydd
+    const r = validerRegister(reg, refs)
+    assert.equal(r.ok, false, JSON.stringify(rydd))
+    assert.ok(r.feil.some((f) => f.includes('rydd')), r.feil.join('|'))
+  }
+  // rydd er bare lov på auth-epost.
+  const reg = gyldig()
+  reg.mal[0].verifiser.rydd = RYDD
+  const r = validerRegister(reg, refs)
+  assert.equal(r.ok, false)
+  assert.ok(r.feil.some((f) => f.includes('rydd')), r.feil.join('|'))
+})
+
+test('auth-epost med rydd sletter testraden etter testbrukeren, med adressen som parameter', async () => {
+  const f = authEpostFetch({ resendSvar: () => 'delivered' })
+  const r = await verifiser(f.fn, ryddMal, ryddCtx(falskKlokke()))
+  assert.equal(r.ok, true, r.detalj)
+  assert.match(r.detalj, /public\.customers/)
+
+  const rk = ryddKall(f)
+  assert.equal(rk.length, 1)
+  assert.equal(rk[0].init.method, 'POST')
+  assert.equal(rk[0].init.headers.Authorization, `Bearer ${S_SB_TOKEN}`)
+  const { query, parameters } = JSON.parse(rk[0].init.body)
+  assert.deepEqual(parameters, [f.adresse()])
+  // Adressen står aldri i SQL-teksten, bare som $1.
+  assert.ok(!query.includes(f.adresse()))
+  assert.ok(!query.includes('resend.dev'))
+  assert.match(query, /delete from public\."customers"/)
+  assert.match(query, /"email"/)
+  assert.match(query, /\$1::text/)
+
+  // Rekkefølge: testbrukeren slettes før radene triggerne laget.
+  const iSlett = f.kall.findIndex((k) => k.init.method === 'DELETE')
+  const iRydd = f.kall.indexOf(rk[0])
+  assert.ok(iSlett >= 0 && iSlett < iRydd, `slett ${iSlett}, rydd ${iRydd}`)
+  utenLekkasje(r)
+})
+
+test('auth-epost med rydd er ok når ingen rad fantes', async () => {
+  const f = authEpostFetch({ resendSvar: () => 'delivered', rydd: () => ({ status: 200, rader: [{ totalt: 0, slettet: 0 }] }) })
+  const r = await verifiser(f.fn, ryddMal, ryddCtx(falskKlokke()))
+  assert.equal(r.ok, true, r.detalj)
+})
+
+test('auth-epost med rydd feiler når flere enn én rad treffer, eller slettet antall avviker', async () => {
+  for (const rader of [[{ totalt: 2, slettet: 0 }], [{ totalt: 1, slettet: 0 }], [{ totalt: 3, slettet: 3 }], [], [{ totalt: '1', slettet: 1 }]]) {
+    const f = authEpostFetch({ resendSvar: () => 'delivered', rydd: () => ({ status: 200, rader }) })
+    const r = await verifiser(f.fn, ryddMal, ryddCtx(falskKlokke()))
+    assert.equal(r.ok, false, JSON.stringify(rader))
+    assert.match(r.detalj, /opprydding/)
+    utenLekkasje(r)
+  }
+})
+
+test('auth-epost med rydd feiler når Management API feiler, uten svartekst i detalj', async () => {
+  const f = authEpostFetch({ resendSvar: () => 'delivered', rydd: () => ({ status: 500 }) })
+  const r = await verifiser(f.fn, ryddMal, ryddCtx(falskKlokke()))
+  assert.equal(r.ok, false)
+  assert.match(r.detalj, /opprydding/)
+  assert.match(r.detalj, /500/)
+  assert.ok(!r.detalj.includes('delete'))
+  utenLekkasje(r)
+
+  // Kallet kaster: også FEIL.
+  const f2 = authEpostFetch({ resendSvar: () => 'delivered' })
+  const kastende = async (url, init) => {
+    if (erUrl(url, 'api.supabase.com')) throw new Error(`nett ${S_SB_TOKEN}`)
+    return f2.fn(url, init)
+  }
+  const r2 = await verifiser(kastende, ryddMal, ryddCtx(falskKlokke()))
+  assert.equal(r2.ok, false)
+  assert.ok(!r2.detalj.includes(S_SB_TOKEN))
+})
+
+test('auth-epost med rydd: rydder også når levering feiler, men ikke når invite feilet', async () => {
+  const f = authEpostFetch({ resendSvar: () => 'bounced' })
+  const r = await verifiser(f.fn, ryddMal, ryddCtx(falskKlokke()))
+  assert.equal(r.ok, false)
+  assert.match(r.detalj, /bounced/)
+  assert.equal(ryddKall(f).length, 1)
+
+  const f2 = authEpostFetch({ resendSvar: () => 'delivered', invite: 422 })
+  const r2 = await verifiser(f2.fn, ryddMal, ryddCtx(falskKlokke()))
+  assert.equal(r2.ok, false)
+  assert.equal(ryddKall(f2).length, 0)
+})
+
+test('auth-epost med rydd feiler uten Supabase-token, og ingen rydd uten feltet', async () => {
+  const f = authEpostFetch({ resendSvar: () => 'delivered' })
+  const r = await verifiser(f.fn, ryddMal, authCtx(falskKlokke()))
+  assert.equal(r.ok, false)
+  assert.match(r.detalj, /opprydding/)
+  assert.equal(ryddKall(f).length, 0)
+
+  const f2 = authEpostFetch({ resendSvar: () => 'delivered' })
+  const r2 = await verifiser(f2.fn, authEpostMal, ryddCtx(falskKlokke()))
+  assert.equal(r2.ok, true, r2.detalj)
+  assert.equal(ryddKall(f2).length, 0)
+})
+
+test('auth-epost med rydd: forsvar i dybden mot identifikatorer som ikke er validert', async () => {
+  const farlig = { ...authEpostMal, verifiser: { ...authEpostMal.verifiser, rydd: [{ tabell: 'auth.users', kolonne: 'email' }] } }
+  const f = authEpostFetch({ resendSvar: () => 'delivered' })
+  const r = await verifiser(f.fn, farlig, ryddCtx(falskKlokke()))
+  assert.equal(r.ok, false)
+  assert.equal(ryddKall(f).length, 0)
+})
+
+test('kjorSynk sender Supabase-tokenet videre til opprydding i auth-epost', async () => {
+  const f = authEpostFetch({ resendSvar: () => 'delivered' })
+  const reg = {
+    instans: 'gr',
+    doppler_prosjekter: ['gr-catering'],
+    mal: [{ ...ryddMal, doppler: 'gr-catering/prd/RESEND_KEY', paakoblet: false }],
+  }
+  const res = await kjorSynk(f.fn, reg, { modus: 'bare_verifiser', utlostAvEndring: false, tokens: S_TOKENS })
+  assert.equal(res.length, 1)
+  assert.equal(res[0].status, 'verifisert', res[0].detalj)
+  const rk = ryddKall(f)
+  assert.equal(rk.length, 1)
+  assert.equal(rk[0].init.headers.Authorization, `Bearer ${S_SB_TOKEN}`)
 })

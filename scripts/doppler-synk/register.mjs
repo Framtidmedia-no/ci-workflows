@@ -16,6 +16,28 @@ export const VERIFISER_TYPER = ['http', 'auth-epost', 'captcha']
 // Doppler-prosjekter til Gange-Rolv har dette prefikset; det skiller instansene i tillegg til listen.
 export const GR_PREFIKS = 'gange-rolv-'
 const GYLDIG_ID = /^[a-z0-9-]+$/
+// verifiser.rydd: rader som triggerne lager når auth-epost oppretter testbrukeren, og som ikke
+// forsvinner med brukeren (ingen FK mot auth.users). Identifikatorene settes inn i SQL, så bare
+// public-tabeller og enkle navn med små bokstaver slippes gjennom. Brukes også i verifiser.mjs.
+export const RYDD_TABELL = /^public\.[a-z_][a-z0-9_]{0,62}$/
+export const RYDD_KOLONNE = /^[a-z_][a-z0-9_]{0,62}$/
+export const MAKS_RYDD = 5
+
+/** Sant hvis rydd er en gyldig liste med 1–MAKS_RYDD { tabell, kolonne } uten andre nøkler. */
+export function gyldigRydd(rydd) {
+  if (!Array.isArray(rydd) || rydd.length === 0 || rydd.length > MAKS_RYDD) return false
+  return rydd.every(
+    (r) =>
+      r !== null &&
+      typeof r === 'object' &&
+      !Array.isArray(r) &&
+      Object.keys(r).length === 2 &&
+      typeof r.tabell === 'string' &&
+      RYDD_TABELL.test(r.tabell) &&
+      typeof r.kolonne === 'string' &&
+      RYDD_KOLONNE.test(r.kolonne),
+  )
+}
 // Hvilken verifisering hvert Auth-felt må ha. Captcha-secreten må bevises mot Turnstile før den
 // skrives, så den kan ikke få en annen (svakere) verifisering via registeret.
 const AUTH_VERIFISERING = { smtp_pass: 'auth-epost', security_captcha_secret: 'captcha' }
@@ -138,6 +160,12 @@ export function validerRegister(reg, refs) {
     } else if (v?.type === 'auth-epost') {
       sjekkDoppler(v.service_role, `${navn}.verifiser.service_role`)
       sjekkDoppler(v.resend, `${navn}.verifiser.resend`)
+    }
+    if (v !== null && typeof v === 'object' && v.rydd !== undefined) {
+      if (v.type !== 'auth-epost') feil.push(`${navn}: verifiser.rydd er bare lov på auth-epost`)
+      else if (!gyldigRydd(v.rydd)) {
+        feil.push(`${navn}: verifiser.rydd må være en liste med 1–${MAKS_RYDD} { tabell: public.<navn>, kolonne: <navn> } (små bokstaver, tall og _)`)
+      }
     }
   }
 

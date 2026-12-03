@@ -130,7 +130,8 @@ async function kjorMal(fetchFn, m, opts) {
   let verdi
   try {
     verdi = await hentVerdi(fetchFn, tokens.doppler, m.doppler)
-    const ctx = { verdi, dopplerToken: tokens.doppler }
+    // supabaseToken: brukes bare til opprydding av testrader (verifiser.rydd) i auth-epost.
+    const ctx = { verdi, dopplerToken: tokens.doppler, supabaseToken: tokens.supabase }
     const grunn = hindring(m, opts)
     const ferdig = m.mal.type === 'vault' ? await kjorVault(fetchFn, m, verdi, ctx, grunn, tokens, (s) => (steg = s)) : await kjorAuth(fetchFn, m, verdi, ctx, grunn, tokens, (s) => (steg = s))
     return { ...r, ...ferdig, detalj: vask(ferdig.detalj, [verdi, tokens.doppler, tokens.supabase]) }
