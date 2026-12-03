@@ -18,12 +18,14 @@
 //        [--filter <id|ref>] [--utlost-av-endring] [--bare-id]
 // --bare-id (settes av skriv_auth i workflowen): filteret må være en mål-id i registeret, aldri en ref.
 // Env: DOPPLER_TOKEN, SUPABASE_BOT_TOKEN, SLACK_WEBHOOK_URL, KUMA_PUSH_URL.
+// SUPABASE_BOT_TOKEN er instansens scopede org-token (ett per Supabase-organisasjon). Det får 403 på
+// GET /v1/projects, så refs hentes fra GET /v1/organizations/{slug}/projects for instansens organisasjon.
 import { readFile } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
-import { validerRegister } from './register.mjs'
+import { validerRegister, INSTANSER, ORGANISASJONER } from './register.mjs'
 import { hentVerdi } from './doppler.mjs'
 import { vaultLik, vaultSkriv } from './vault.mjs'
 import { authSkriv } from './auth.mjs'
@@ -33,7 +35,9 @@ import { varsle, varsleAvbrudd } from './varsle.mjs'
 export const MODUSER = ['synk', 'bare_verifiser']
 const STANDARD_TIMEOUT_MS = 30_000
 const STANDARD_TOTAL_MS = 15 * 60_000
-const PROSJEKTER_URL = 'https://api.supabase.com/v1/projects'
+const SUPABASE_API = 'https://api.supabase.com'
+const SIDE_STORRELSE = 100
+const MAKS_SIDER = 50
 const GYLDIG_REF = /^[a-z]{20}$/
 
 /**
@@ -190,20 +194,41 @@ export function formaterLinje(r) {
   return `${r.status} ${r.id} ${kortRef} ${r.mal} [${r.steg}]: ${r.detalj}`
 }
 
-/** Refs bot-brukeren ser (GET /v1/projects). Eneste kilde til refs for validerRegister. */
-export async function hentRefs(fetchFn, supabaseToken) {
-  const res = await fetchFn(PROSJEKTER_URL, {
-    headers: { Authorization: `Bearer ${supabaseToken}`, Accept: 'application/json' },
-  })
-  if (!res.ok) throw new Error(`Supabase svarte ${res.status} for /v1/projects`)
-  let liste
-  try {
-    liste = await res.json()
-  } catch {
-    throw new Error('Supabase-svaret for /v1/projects var ikke gyldig JSON')
+/**
+ * Refs i Supabase-organisasjonen (GET /v1/organizations/{slug}/projects, paginert med limit/offset
+ * til pagination.count er nådd). Eneste kilde til refs for validerRegister. Branch-prosjekter tas med:
+ * persistente dev-brancher er gyldige mål. Feilmeldinger har stien uten query, aldri token.
+ * Vern mot uendelig løkke: tom side før count er nådd, eller flere enn MAKS_SIDER sider, gir feil.
+ */
+export async function hentRefs(fetchFn, supabaseToken, organisasjon) {
+  if (typeof organisasjon !== 'string' || organisasjon === '') throw new Error('Supabase-organisasjon mangler')
+  const sti = `/v1/organizations/${encodeURIComponent(organisasjon)}/projects`
+  const refs = new Set()
+  let offset = 0
+  for (let side = 0; ; side++) {
+    if (side >= MAKS_SIDER) throw new Error(`Supabase-svaret for ${sti} hadde flere enn ${MAKS_SIDER} sider`)
+    const res = await fetchFn(`${SUPABASE_API}${sti}?limit=${SIDE_STORRELSE}&offset=${offset}`, {
+      headers: { Authorization: `Bearer ${supabaseToken}`, Accept: 'application/json' },
+    })
+    if (!res.ok) throw new Error(`Supabase svarte ${res.status} for ${sti}`)
+    let svar
+    try {
+      svar = await res.json()
+    } catch {
+      throw new Error(`Supabase-svaret for ${sti} var ikke gyldig JSON`)
+    }
+    const liste = svar?.projects
+    if (!Array.isArray(liste)) throw new Error(`Supabase-svaret for ${sti} hadde ingen prosjektliste`)
+    const count = svar?.pagination?.count
+    if (!Number.isInteger(count) || count < 0) throw new Error(`Supabase-svaret for ${sti} manglet gyldig pagination.count`)
+    for (const p of liste) {
+      const ref = p?.ref
+      if (typeof ref === 'string' && GYLDIG_REF.test(ref)) refs.add(ref)
+    }
+    offset += liste.length
+    if (offset >= count) return refs
+    if (liste.length === 0) throw new Error(`Supabase-svaret for ${sti} ga tom side før alle ${count} prosjekter var hentet`)
   }
-  if (!Array.isArray(liste)) throw new Error('Supabase-svaret for /v1/projects var ikke en liste')
-  return new Set(liste.map((p) => p?.ref ?? p?.id).filter((s) => typeof s === 'string' && GYLDIG_REF.test(s)))
 }
 
 const BRUK = 'Bruk: synk.mjs --register <fil> --modus synk|bare_verifiser [--filter <id|ref>] [--utlost-av-endring] [--bare-id]'
@@ -275,8 +300,17 @@ export async function main(argv, deps = {}) {
       return await avbryt(steg)
     }
 
+    // Instansen avgjør organisasjonen og dermed hvilke refs som hentes. Ukjent eller manglende
+    // instans stopper her, før noe kall til Supabase. Bare egne nøkler i INSTANSER (aldri prototypen).
+    steg = 'valider register'
+    const instans = reg !== null && typeof reg === 'object' ? reg.instans : undefined
+    if (!INSTANSER.includes(instans) || !Object.hasOwn(ORGANISASJONER, instans)) {
+      skrivFeil(`Registeret har ukjent eller manglende instans (tillatt: ${INSTANSER.join(', ')}), ingenting kjøres`)
+      return await avbryt(steg)
+    }
+
     steg = 'hent refs'
-    const refs = await hentRefs(vernet, env.SUPABASE_BOT_TOKEN)
+    const refs = await hentRefs(vernet, env.SUPABASE_BOT_TOKEN, ORGANISASJONER[instans])
     steg = 'valider register'
     const validering = validerRegister(reg, refs)
     if (!validering.ok) {

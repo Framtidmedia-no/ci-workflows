@@ -9,12 +9,12 @@ import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
-import { parseDopplerRef, validerRegister } from '../scripts/doppler-synk/register.mjs'
+import { parseDopplerRef, validerRegister, ORGANISASJONER, INSTANSER } from '../scripts/doppler-synk/register.mjs'
 import { hentVerdi, prefiks } from '../scripts/doppler-synk/doppler.mjs'
 import { vaultLik, vaultSkriv } from '../scripts/doppler-synk/vault.mjs'
 import { authSkriv } from '../scripts/doppler-synk/auth.mjs'
 import { verifiser } from '../scripts/doppler-synk/verifiser.mjs'
-import { kjorSynk, formaterLinje, medVern, main } from '../scripts/doppler-synk/synk.mjs'
+import { kjorSynk, formaterLinje, medVern, main, hentRefs } from '../scripts/doppler-synk/synk.mjs'
 import { sjekkRegister } from '../scripts/doppler-synk/sjekk-register.mjs'
 import { varsle } from '../scripts/doppler-synk/varsle.mjs'
 
@@ -919,10 +919,14 @@ function synkVerden({ vault = {}, http = {}, turnstile = ['invalid-input-respons
       if ([...kast].some((id) => id.toUpperCase().replaceAll('-', '_') === navn)) throw new Error(`nett nede ${S_VERDI}`)
       return { ok: true, status: 200, json: async () => ({ secret: { value: { computed: S_VERDI } } }) }
     }
-    if (u.hostname === 'api.supabase.com' && u.pathname === '/v1/projects') {
+    // Scopede org-tokens: refs hentes fra organisasjonens prosjektliste, paginert med limit/offset.
+    if (u.hostname === 'api.supabase.com' && /^\/v1\/organizations\/[^/]+\/projects$/.test(u.pathname)) {
       logg('projects')
       if (projectsStatus !== 200) return { ok: false, status: projectsStatus, json: async () => ({ message: S_SB_TOKEN }) }
-      return { ok: true, status: 200, json: async () => projects.map((ref) => ({ id: ref, ref, name: 'x' })) }
+      const limit = Number(u.searchParams.get('limit') ?? 100)
+      const offset = Number(u.searchParams.get('offset') ?? 0)
+      const side = projects.slice(offset, offset + limit).map((ref) => ({ ref, name: 'x', is_branch: false, status: 'ACTIVE_HEALTHY' }))
+      return { ok: true, status: 200, json: async () => ({ pagination: { count: projects.length, limit, offset }, projects: side }) }
     }
     if (u.hostname === 'api.supabase.com' && u.pathname.endsWith('/database/query')) {
       const { query } = JSON.parse(init.body)
@@ -1205,12 +1209,12 @@ test('main: alle kall går gjennom medVern (redirect:error + signal)', async () 
   assert.equal(new URL(w.kall.find((k) => k.hva === 'kuma').url).searchParams.get('status'), 'up')
 })
 
-test('main: refs kommer fra GET /v1/projects med bot-token, og ukjent ref stopper alt', async () => {
+test('main: refs kommer fra organisasjonens prosjektliste med bot-token, og ukjent ref stopper alt', async () => {
   const w = synkVerden({ projects: ['aaaaaaaaaaaaaaaaaaaa'] })
   const r = await kjorMain(w, ['--register', 'reg.json', '--modus', 'synk'], { register: register([vaultMal('a')]) })
   assert.equal(r.kode, 1)
   const p = w.kall.find((k) => k.hva === 'projects')
-  assert.equal(p.url, 'https://api.supabase.com/v1/projects')
+  assert.equal(p.url, 'https://api.supabase.com/v1/organizations/mwftelwachyidiajjnib/projects?limit=100&offset=0')
   assert.equal(p.init.headers.Authorization, `Bearer ${S_SB_TOKEN}`)
   // Ingenting etter valideringen utenom avbruddsvarselet: ingen Doppler, ingen Vault, ingen Auth.
   assert.deepEqual(w.hva(), ['projects', 'slack', 'kuma'])
@@ -1282,6 +1286,130 @@ test('main: manglende KUMA_PUSH_URL i ufiltrert kjøring gir exit 1', async () =
   const r = await kjorMain(w, ['--register', 'r.json', '--modus', 'synk'], { register: register([vaultMal('a')]), env: { KUMA_PUSH_URL: '' } })
   assert.equal(r.kode, 1)
   assert.match(r.feil, /KUMA_PUSH_URL mangler/)
+})
+
+// ---------- Refs fra Supabase-organisasjonen (scopede org-tokens) ----------
+
+/** 20 små bokstaver, unik per i (< 676). */
+const lagRef = (i) => `${'q'.repeat(18)}${String.fromCharCode(97 + Math.floor(i / 26))}${String.fromCharCode(97 + (i % 26))}`
+
+/** Falsk org-endepunkt. `sider(offset, limit)` gir { count, projects } for hvert kall; alle kall logges. */
+function orgVerden(sider) {
+  const kall = []
+  const fn = async (url, init = {}) => {
+    kall.push({ url, init })
+    const u = new URL(url)
+    const offset = Number(u.searchParams.get('offset'))
+    const limit = Number(u.searchParams.get('limit'))
+    const { count, projects } = sider(offset, limit)
+    return { ok: true, status: 200, json: async () => ({ pagination: { count, limit, offset }, projects }) }
+  }
+  return { fn, kall }
+}
+
+test('ORGANISASJONER har én slug per instans', () => {
+  assert.deepEqual(Object.keys(ORGANISASJONER).sort(), [...INSTANSER].sort())
+  assert.equal(ORGANISASJONER.framtid, 'ikhnlupggzjicdnoswfa')
+  assert.equal(ORGANISASJONER.gr, 'mwftelwachyidiajjnib')
+  assert.ok(Object.isFrozen(ORGANISASJONER))
+})
+
+test('hentRefs paginerer over to sider og tar med branch-prosjekter', async () => {
+  const alle = Array.from({ length: 150 }, (_, i) => ({ ref: lagRef(i), name: `p${i}`, is_branch: i % 2 === 0, status: 'ACTIVE_HEALTHY' }))
+  const w = orgVerden((offset, limit) => ({ count: alle.length, projects: alle.slice(offset, offset + limit) }))
+  const refs = await hentRefs(w.fn, S_SB_TOKEN, 'ikhnlupggzjicdnoswfa')
+  assert.equal(refs.size, 150)
+  assert.ok(refs.has(lagRef(0)) && refs.has(lagRef(149)))
+  assert.deepEqual(
+    w.kall.map((k) => k.url),
+    [
+      'https://api.supabase.com/v1/organizations/ikhnlupggzjicdnoswfa/projects?limit=100&offset=0',
+      'https://api.supabase.com/v1/organizations/ikhnlupggzjicdnoswfa/projects?limit=100&offset=100',
+    ],
+  )
+  for (const k of w.kall) assert.equal(k.init.headers.Authorization, `Bearer ${S_SB_TOKEN}`)
+})
+
+test('hentRefs beholder GYLDIG_REF-filteret', async () => {
+  const projects = [{ ref: lagRef(1) }, { ref: 'FEIL-REF' }, { ref: 'kort' }, { name: 'uten ref' }, null]
+  const w = orgVerden(() => ({ count: projects.length, projects }))
+  assert.deepEqual([...(await hentRefs(w.fn, S_SB_TOKEN, 'ikhnlupggzjicdnoswfa'))], [lagRef(1)])
+})
+
+test('hentRefs kaster ved tom side før count er nådd, uten token eller query i meldingen', async () => {
+  const w = orgVerden((offset) => ({ count: 150, projects: offset === 0 ? Array.from({ length: 100 }, (_, i) => ({ ref: lagRef(i) })) : [] }))
+  await assert.rejects(hentRefs(w.fn, S_SB_TOKEN, 'ikhnlupggzjicdnoswfa'), (e) => {
+    assert.match(e.message, /tom side/)
+    assert.ok(!e.message.includes(S_SB_TOKEN) && !e.message.includes('?') && !e.message.includes('offset='), e.message)
+    return true
+  })
+  assert.equal(w.kall.length, 2)
+})
+
+test('hentRefs stopper etter 50 sider selv om count ikke er nådd', async () => {
+  const w = orgVerden((offset, limit) => ({ count: 1_000_000, projects: Array.from({ length: limit }, (_, i) => ({ ref: lagRef((offset + i) % 676) })) }))
+  await assert.rejects(hentRefs(w.fn, S_SB_TOKEN, 'ikhnlupggzjicdnoswfa'), /50 sider/)
+  assert.equal(w.kall.length, 50)
+})
+
+test('hentRefs kaster ved feilstatus, ugyldig JSON, manglende liste og manglende count, uten lekkasje', async () => {
+  const svar = [
+    { ok: false, status: 403, json: async () => ({ message: S_SB_TOKEN }) },
+    { ok: true, status: 200, json: async () => { throw new SyntaxError(`Unexpected token ${S_SB_TOKEN}`) } },
+    { ok: true, status: 200, json: async () => [{ ref: lagRef(1) }] },
+    { ok: true, status: 200, json: async () => ({ projects: [{ ref: lagRef(1) }] }) },
+  ]
+  const forvent = [/403/, /gyldig JSON/, /prosjektliste/, /count/]
+  for (const [i, s] of svar.entries()) {
+    await assert.rejects(hentRefs(async () => s, S_SB_TOKEN, 'ikhnlupggzjicdnoswfa'), (e) => {
+      assert.match(e.message, forvent[i])
+      assert.ok(!e.message.includes(S_SB_TOKEN) && !e.message.includes('?'), e.message)
+      return true
+    })
+  }
+})
+
+test('hentRefs koder slugen og nekter manglende organisasjon uten kall', async () => {
+  const w = orgVerden(() => ({ count: 0, projects: [] }))
+  await hentRefs(w.fn, S_SB_TOKEN, 'a/b?c')
+  assert.equal(new URL(w.kall[0].url).pathname, '/v1/organizations/a%2Fb%3Fc/projects')
+  for (const org of [undefined, '', 42]) {
+    const w2 = orgVerden(() => ({ count: 0, projects: [] }))
+    await assert.rejects(hentRefs(w2.fn, S_SB_TOKEN, org), /organisasjon/)
+    assert.equal(w2.kall.length, 0)
+  }
+})
+
+test('main: framtid- og gr-register treffer hver sin organisasjon', async () => {
+  const wGr = synkVerden()
+  const rGr = await kjorMain(wGr, ['--register', 'r.json', '--modus', 'synk'], { register: register([vaultMal('a')]) })
+  assert.equal(rGr.kode, 0, rGr.ut + rGr.feil)
+  const grKall = wGr.kall.filter((k) => k.hva === 'projects')
+  assert.equal(grKall.length, 1)
+  assert.equal(new URL(grKall[0].url).pathname, '/v1/organizations/mwftelwachyidiajjnib/projects')
+
+  const wF = synkVerden()
+  const rF = await kjorMain(wF, ['--register', 'r.json', '--modus', 'synk'], { register: { instans: 'framtid', doppler_prosjekter: ['framtid-crm'], mal: [] } })
+  assert.equal(rF.kode, 0, rF.ut + rF.feil)
+  const fKall = wF.kall.filter((k) => k.hva === 'projects')
+  assert.equal(fKall.length, 1)
+  assert.equal(new URL(fKall[0].url).pathname, '/v1/organizations/ikhnlupggzjicdnoswfa/projects')
+})
+
+test('main: ukjent eller manglende instans stopper før noe kall til Supabase, med avbruddsvarsel', async () => {
+  for (const instans of ['annet', undefined, 'toString', '__proto__', 'constructor']) {
+    const w = synkVerden()
+    const reg = { ...register([vaultMal('a')]), instans }
+    const r = await kjorMain(w, ['--register', 'r.json', '--modus', 'synk'], { register: reg })
+    sjekkAvbruddsvarsel(w, r, /valider register/)
+    assert.deepEqual(w.hva(), ['slack', 'kuma'], String(instans))
+    assert.match(r.feil, /instans/)
+  }
+  // Registeret som JSON null stopper også uten Supabase-kall.
+  const w = synkVerden()
+  const r = await kjorMain(w, ['--register', 'r.json', '--modus', 'synk'], { register: null })
+  assert.equal(r.kode, 1)
+  assert.deepEqual(w.hva(), ['slack', 'kuma'])
 })
 
 test('kjorSynk: påkoblet mål som er ulikt men ikke skrevet gir FEIL, så Kuma ikke kan bli up', async () => {
