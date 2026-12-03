@@ -297,7 +297,7 @@ export async function main(argv, deps = {}) {
   }
   const oauthSatt = OAUTH_ENV.filter((n) => typeof env[n] === 'string' && env[n] !== '')
   if (oauthSatt.length > 0 && oauthSatt.length < OAUTH_ENV.length) {
-    skrivFeil(`OAuth for Auth-skriving er halvveis satt opp: ${OAUTH_ENV.join(', ')} må alle være satt, eller ingen`)
+    skrivFeil('OAuth for Auth-skriving er halvveis satt opp: client id, client secret, refresh token og Doppler-ref må alle være satt, eller ingen')
     return 1
   }
   const brukOAuth = oauthSatt.length === OAUTH_ENV.length

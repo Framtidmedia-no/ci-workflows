@@ -3,7 +3,7 @@
 // fortsatt med SUPABASE_BOT_TOKEN. `fetch` sendes inn som første parameter.
 // Roterer Supabase refresh tokenet, lagres det nye tilbake i Doppler med et eget skrivetoken
 // (Doppler synker det videre til GitHub-miljøet).
-// Feilmeldinger inneholder bare status og faste tekster: aldri svartekst, token eller verdi.
+// Feilmeldinger inneholder bare status og faste tekster: aldri svartekst, token, verdi eller Doppler-ref.
 import { parseDopplerRef } from './register.mjs'
 
 const TOKEN_URL = 'https://api.supabase.com/v1/oauth/token'
@@ -51,8 +51,14 @@ export async function hentOAuthToken(fetchFn, { clientId, clientSecret, refreshT
  */
 export async function lagreIDoppler(fetchFn, skrivToken, ref, verdi) {
   if (typeof skrivToken !== 'string' || skrivToken === '') throw new Error('Doppler-skrivetoken mangler')
-  if (typeof verdi !== 'string' || verdi === '') throw new Error(`Tom verdi avvist for ${ref}`)
-  const { prosjekt, config, navn } = parseDopplerRef(ref)
+  if (typeof verdi !== 'string' || verdi === '') throw new Error('Tom verdi avvist for refresh token')
+  let deler
+  try {
+    deler = parseDopplerRef(ref)
+  } catch {
+    throw new Error('Ugyldig Doppler-ref for refresh token')
+  }
+  const { prosjekt, config, navn } = deler
   let res
   try {
     res = await fetchFn(DOPPLER_SECRETS_URL, {
@@ -61,7 +67,7 @@ export async function lagreIDoppler(fetchFn, skrivToken, ref, verdi) {
       body: JSON.stringify({ project: prosjekt, config, secrets: { [navn]: verdi } }),
     })
   } catch {
-    throw new Error(`Doppler-kall feilet ved lagring av ${ref}`)
+    throw new Error('Doppler-kall feilet ved lagring av refresh token')
   }
-  if (!res.ok) throw new Error(`Doppler svarte ${res.status} ved lagring av ${ref}`)
+  if (!res.ok) throw new Error(`Doppler svarte ${res.status} ved lagring av refresh token`)
 }
