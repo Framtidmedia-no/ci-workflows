@@ -34,6 +34,24 @@
       }
     },
     {
+      "id": "framtidmedia-no-kontaktskjema-server-nokkel",
+      "doppler": "framtidmedia-no/prd/KONTAKTSKJEMA_DB_NOKKEL",
+      "paakoblet": true,
+      "mal": {
+        "type": "vault",
+        "ref": "xrrrrpdajddshjarbslq",
+        "navn": "kontaktskjema_server_nokkel"
+      },
+      "verifiser": {
+        "type": "http",
+        "url": "https://xrrrrpdajddshjarbslq.supabase.co/functions/v1/synk-helse",
+        "forvent": [
+          200
+        ],
+        "bearer_fra_vault": true
+      }
+    },
+    {
       "id": "widget-plattform-smtp-pass",
       "doppler": "widget-plattform/prd/RESEND_API_KEY",
       "paakoblet": true,
