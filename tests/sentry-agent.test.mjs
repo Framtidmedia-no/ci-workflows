@@ -544,10 +544,10 @@ test('vurderCi: grønn bare når alle check-runs og statuser på SHA-en er ferdi
 // Nye repoer legges til her først etter samme gjennomgang. Mobile-Drift (flyttes til Azure) og AaFK (eiers merge) står utenfor.
 const CI_GJENNOMGATT = new Set([
   'Framtid-Tech-Helge/ask-app',
-  'Framtid-Tech-Kundeprosjekter/Espeland-Dashboard',
-  'Framtid-Tech-Kundeprosjekter/RingSizer',
-  'Framtid-Tech-Kundeprosjekter/Vegsundno',
-  'Framtid-Tech-Kundeprosjekter/vegsundbakken-eiendom',
+  'Framtidmedia-no/Espeland-Dashboard',
+  'Framtidmedia-no/RingSizer',
+  'Framtidmedia-no/Vegsundno',
+  'Framtidmedia-no/vegsundbakken-eiendom',
   'Framtidmedia-no/Framtid-CRM',
   'Framtidmedia-no/Framtidmedia.no',
   'Framtidmedia-no/Framtidtech',

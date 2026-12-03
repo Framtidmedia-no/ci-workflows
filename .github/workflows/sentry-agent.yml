@@ -225,16 +225,6 @@ jobs:
           private-key: ${{ secrets.FRAMTID_AGENT_APP_KEY }}
           owner: Framtid-Tech-Helge
           permission-actions: read
-      - name: App-token Framtid-Tech-Kundeprosjekter (dagstak)
-        id: tak_ku
-        if: steps.oppslag.outputs.kjor == 'true'
-        continue-on-error: true
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          app-id: ${{ secrets.FRAMTID_AGENT_APP_ID }}
-          private-key: ${{ secrets.FRAMTID_AGENT_APP_KEY }}
-          owner: Framtid-Tech-Kundeprosjekter
-          permission-actions: read
       - name: App-token Framtid-Tech-Frank (dagstak)
         id: tak_fr
         if: steps.oppslag.outputs.kjor == 'true'
@@ -253,7 +243,6 @@ jobs:
           TAK: ${{ vars.SENTRY_AGENT_DAGSTAK }}
           T_FM: ${{ steps.tak_fm.outputs.token }}
           T_HE: ${{ steps.tak_he.outputs.token }}
-          T_KU: ${{ steps.tak_ku.outputs.token }}
           T_FR: ${{ steps.tak_fr.outputs.token }}
           EGEN_RUN: ${{ github.run_id }}
         run: |
@@ -262,7 +251,7 @@ jobs:
           idag=$(date -u +%F)
           node "$SA/scripts/sentry-agent/dagstak.mjs" --repoer "$SA/sentry-repoer.json" > "$RUNNER_TEMP/agentrepoer.json"
           : > "$RUNNER_TEMP/runs.jsonl"
-          for par in "Framtidmedia-no:T_FM" "Framtid-Tech-Helge:T_HE" "Framtid-Tech-Kundeprosjekter:T_KU" "Framtid-Tech-Frank:T_FR"; do
+          for par in "Framtidmedia-no:T_FM" "Framtid-Tech-Helge:T_HE" "Framtid-Tech-Frank:T_FR"; do
             org="${par%%:*}"; var="${par#*:}"; token="${!var:-}"
             mapfile -t repoer < <(jq -r --arg o "$org" '.[$o] // [] | .[]' "$RUNNER_TEMP/agentrepoer.json")
             [ ${#repoer[@]} -gt 0 ] || continue
