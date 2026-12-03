@@ -127,6 +127,9 @@ Franks:
 Mine valg (Frank kan overstyre):
 - **Miljøer:** prd og persistente dev-branches (som Catering). Midlertidige preview-branches er utenfor.
   Refs valideres mot Supabase-organisasjonen til bot-brukeren, ikke bare `prod-prosjekter.json`.
+  Tokenene er scopede org-tokens (ett per organisasjon) og får 403 på `GET /v1/projects`, så refs hentes
+  fra `GET /v1/organizations/{slug}/projects` (paginert med `limit`/`offset` til `pagination.count`).
+  Slugen avledes av instansen (`ORGANISASJONER` i `register.mjs`); branch-prosjekter tas med.
 - **Doppler:** ett workspace for begge selskap. Skillet lages med lese-service-tokens per Doppler-prosjekt
   (GR-instansen får bare `gange-rolv-*`-tokens), og webhooks ligger i hvert prosjekt og peker til sin instans.
 - **Konflikter ved påkobling:** Doppler er fasit først når et ekte kall har bevist at Doppler-verdien virker.

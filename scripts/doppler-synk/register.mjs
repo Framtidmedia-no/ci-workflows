@@ -1,11 +1,15 @@
 // Register og validering for Doppler-synk-motoren: ett register per instans (framtid | gr) som
 // sier hvilken Doppler-secret som skal inn i hvilken Supabase Vault-/Auth-verdi, og hvordan det
 // verifiseres. Valideringen er sperren mot at Framtid og Gange-Rolv blandes: hvert Doppler-ledd
-// må ligge i instansens egen `doppler_prosjekter`, og hver Supabase-ref må være en ref
-// bot-brukeren ser i instansens organisasjon (sendes inn som `refs`).
+// må ligge i instansens egen `doppler_prosjekter`, og hver Supabase-ref må være en ref i
+// instansens Supabase-organisasjon (sendes inn som `refs`, hentet med instansens scopede org-token).
 // Ingen secret-verdier leses her, bare navn og referanser.
 
 export const INSTANSER = ['framtid', 'gr']
+// Supabase-organisasjonen (slug) til hver instans. Organisasjonen avledes av `reg.instans`, så
+// registeret har ikke eget felt for den. Scopede bot-tokens er bundet til én organisasjon og får 403
+// på GET /v1/projects, så refs hentes fra GET /v1/organizations/{slug}/projects.
+export const ORGANISASJONER = Object.freeze({ framtid: 'ikhnlupggzjicdnoswfa', gr: 'mwftelwachyidiajjnib' })
 export const AUTH_FELT = ['smtp_pass', 'security_captcha_secret']
 export const MAL_TYPER = ['vault', 'auth']
 export const VERIFISER_TYPER = ['http', 'auth-epost', 'captcha']
@@ -47,7 +51,7 @@ function erTekst(v) {
 /**
  * Validerer et register mot instansens regler.
  * @param {object} reg  { instans, doppler_prosjekter, mal }
- * @param {Set<string>} refs  Supabase-refer bot-brukeren ser i instansens organisasjon
+ * @param {Set<string>} refs  Supabase-refer i instansens organisasjon (fra hentRefs med ORGANISASJONER[instans])
  * @returns {{ ok: boolean, feil: string[] }}
  */
 export function validerRegister(reg, refs) {

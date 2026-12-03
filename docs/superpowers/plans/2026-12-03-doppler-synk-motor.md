@@ -135,7 +135,7 @@ test('parseDopplerRef kaster ved manglende ledd', ...)         // 'a/b' → thro
   - `varsle(fetch, resultater, { slackUrl, kumaPushUrl }) -> Promise<void>`: én Slack-melding per `FEIL`; Kuma push `status=up` bare når ingen `FEIL`, ellers `status=down` med antall.
 - Rekkefølge: alle `vault`-mål først, deretter `auth`. For `paakoblet:false` eller `modus:'bare_verifiser'` skrives aldri. Auth skrives bare når `utlostAvEndring`.
 - Ett mål som kaster stopper ikke de andre.
-- CLI: `node scripts/doppler-synk/synk.mjs --register <fil> --modus synk|bare_verifiser [--filter <id|ref>] [--utlost-av-endring]`. Tokens fra env `DOPPLER_TOKEN`, `SUPABASE_BOT_TOKEN`, `SLACK_WEBHOOK_URL`, `KUMA_PUSH_URL`. Henter bot-brukerens refs (`GET /v1/projects`) og kjører `validerRegister` før noe annet. Exit 1 ved valideringsfeil eller minst én `FEIL`.
+- CLI: `node scripts/doppler-synk/synk.mjs --register <fil> --modus synk|bare_verifiser [--filter <id|ref>] [--utlost-av-endring]`. Tokens fra env `DOPPLER_TOKEN`, `SUPABASE_BOT_TOKEN`, `SLACK_WEBHOOK_URL`, `KUMA_PUSH_URL`. Stopper ved ukjent instans før noe Supabase-kall, henter så refs i instansens organisasjon (`GET /v1/organizations/{slug}/projects`, paginert; slug fra `ORGANISASJONER[reg.instans]`, fordi de scopede org-tokenene får 403 på `GET /v1/projects`) og kjører `validerRegister` før noe annet. Exit 1 ved valideringsfeil eller minst én `FEIL`.
 
 - [ ] **Step 1:** Tester:
   - `kjorSynk skriver ikke når paakoblet er false`
@@ -163,7 +163,7 @@ test('parseDopplerRef kaster ved manglende ledd', ...)         // 'a/b' → thro
 
 Forutsetning: Frank har opprettet de to bot-brukerne i Supabase og invitert dem til hver sin organisasjon.
 
-- [ ] **Step 1:** Bot-PAT-ene legges i Doppler (`felles/prd` → `SUPABASE_BOT_TOKEN_FRAMTID`, `gange-rolv-felles`/prd → `SUPABASE_BOT_TOKEN_GR`). Bekreft med `GET /v1/projects` at hver bot bare ser sin organisasjon.
+- [ ] **Step 1:** Bot-PAT-ene legges i Doppler (`felles/prd` → `SUPABASE_BOT_TOKEN_FRAMTID`, `gange-rolv-felles`/prd → `SUPABASE_BOT_TOKEN_GR`). Bekreft med `GET /v1/organizations/{slug}/projects` at hvert scopede token ser sin organisasjon (og får 403 på `GET /v1/projects`).
 - [ ] **Step 2:** Doppler service account per selskap med bare lesetilgang til selskapets prosjekter. Token i Doppler.
 - [ ] **Step 3:** GitHub-miljø `doppler-synk` i `Framtidmedia-no/ci-workflows` og i nytt repo `Gange-Rolv-AS/gr-doppler-synk` (privat, delete-on-merge, branch protection). Secrets settes via Doppler-sync til miljøet, aldri for hånd.
 - [ ] **Step 4:** GR-repoet får `doppler-synk-gr.json` og en kaller-workflow som bruker `Framtidmedia-no/ci-workflows/.github/workflows/doppler-synk.yml@<SHA>`.
