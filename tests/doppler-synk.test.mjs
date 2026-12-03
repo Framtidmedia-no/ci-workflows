@@ -233,7 +233,7 @@ test('hentVerdi returnerer computed-verdien', async () => {
   const kall = []
   const fakeFetch = async (url, init) => {
     kall.push({ url, init })
-    return { ok: true, status: 200, json: async () => ({ secret: { value: { raw: 'rå', computed: 'beregnet' } } }) }
+    return { ok: true, status: 200, json: async () => ({ success: true, name: 'NAVN', value: { raw: 'rå', computed: 'beregnet' } }) }
   }
   const v = await hentVerdi(fakeFetch, TOKEN, 'framtid-crm/prd/WEBHOOK_SECRET')
   assert.equal(v, 'beregnet')
@@ -260,7 +260,7 @@ test('hentVerdi kaster uten verdi i meldingen ved 404', async () => {
 })
 
 test('hentVerdi kaster når svaret mangler computed-verdi', async () => {
-  const fakeFetch = async () => ({ ok: true, status: 200, json: async () => ({ secret: { value: {} } }) })
+  const fakeFetch = async () => ({ ok: true, status: 200, json: async () => ({ success: true, name: 'NAVN', value: {} }) })
   await assert.rejects(() => hentVerdi(fakeFetch, TOKEN, 'a/b/C'), /mangler/)
 })
 
@@ -615,7 +615,7 @@ function authEpostFetch({ resendSvar, invite = 200, slett = 200, toForm = (a) =>
     if (u.hostname === 'api.doppler.com') {
       const navn = u.searchParams.get('name')
       const verdi = navn === 'SERVICE_ROLE' ? V_SERVICE_ROLE : V_RESEND
-      return { ok: true, status: 200, json: async () => ({ secret: { value: { computed: verdi } } }) }
+      return { ok: true, status: 200, json: async () => ({ success: true, name: 'NAVN', value: { computed: verdi } }) }
     }
     if (u.pathname === '/auth/v1/invite') {
       adresse = JSON.parse(init.body).email
@@ -917,7 +917,7 @@ function synkVerden({ vault = {}, http = {}, turnstile = ['invalid-input-respons
       logg('doppler')
       const navn = u.searchParams.get('name')
       if ([...kast].some((id) => id.toUpperCase().replaceAll('-', '_') === navn)) throw new Error(`nett nede ${S_VERDI}`)
-      return { ok: true, status: 200, json: async () => ({ secret: { value: { computed: S_VERDI } } }) }
+      return { ok: true, status: 200, json: async () => ({ success: true, name: 'NAVN', value: { computed: S_VERDI } }) }
     }
     // Scopede org-tokens: refs hentes fra organisasjonens prosjektliste, paginert med limit/offset.
     if (u.hostname === 'api.supabase.com' && /^\/v1\/organizations\/[^/]+\/projects$/.test(u.pathname)) {
