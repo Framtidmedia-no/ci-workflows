@@ -1605,7 +1605,12 @@ test('doppler-synk-framtid.yml: felles kø, skriv_auth og ci-ref videresendes', 
   assert.match(wf, /\n {6}skriv_auth:\n {8}description: [^\n]+\n {8}type: boolean\n {8}default: false\n/)
   assert.match(wf, /ci-ref: \$\{\{ github\.sha \}\}/)
   assert.match(wf, /skriv_auth: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.skriv_auth \}\}/)
-  assert.match(wf, /utlost_av_endring: \$\{\{ github\.event_name == 'repository_dispatch' \}\}/)
+  // Doppler-webhooken bruker workflow_dispatch (token med bare Actions RW) og setter inputen utlost_av_endring.
+  assert.match(
+    wf,
+    /utlost_av_endring: \$\{\{ github\.event_name == 'repository_dispatch' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.utlost_av_endring\) \}\}/,
+  )
+  assert.match(wf, /\n {6}utlost_av_endring:\n {8}description: [^\n]+\n {8}type: boolean\n {8}default: false\n/)
 })
 
 // GitHub: miljø-secrets i en gjenbrukbar workflow blir tom streng uten feil hvis kalleren ikke sender dem

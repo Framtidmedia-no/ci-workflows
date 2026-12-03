@@ -383,3 +383,28 @@ Hvordan den er bygget: et steg henter diffen (`gh pr diff`) til en fil, Codex le
 svarer med JSON etter et fast skjema, og et siste steg validerer svaret og legger inn én review (filer må finnes i diffen, tak på
 antall og lengde, hemmeligheter fjernet). Modellen velger aldri kommando mot GitHub. Postelogikken testes i
 `tests/codex-review.test.py`, som kjøres av `selvtest.yml`.
+
+## doppler-synk.yml — Doppler-webhook som starter synken (FRA-2250)
+
+En endring i et registrert Doppler-prosjekt starter instansens synk-workflow (`doppler-synk-framtid.yml` her,
+`doppler-synk-gr.yml` i `Gange-Rolv-AS/gr-doppler-synk`) via `workflow_dispatch` med `utlost_av_endring=true`.
+Framtid og Gange-Rolv har hvert sitt token og deler aldri webhook eller token.
+
+**Token:** finkornet PAT med bare **Actions: Read and write** (pluss Metadata R) på akkurat instans-repoet, maks 366 dagers utløp.
+Ikke Contents-skrivetilgang (`repository_dispatch` krever det, og på `ci-workflows` betyr det rett til å pushe brancher og tags).
+Tokenet ligger i Doppler `felles/prd` (Framtid) eller `gange-rolv-felles/prd` (GR) som `GITHUB_DISPATCH_TOKEN_DOPPLER_SYNK`,
+aldri i `doppler-synk`-prosjektet som synker til workflowens eget miljø.
+
+**Nytt prosjekt i registeret:** lag én webhook i prosjektet med `POST https://api.doppler.com/v3/webhooks?project=<prosjekt>`:
+
+- `url`: `https://api.github.com/repos/<eier>/<repo>/actions/workflows/<workflow-fil>/dispatches`
+- `authentication`: `{"type":"Bearer","token":"<verdien av GITHUB_DISPATCH_TOKEN_DOPPLER_SYNK>"}` (les verdien i et script, skriv den aldri ut)
+- `payload`: `{"ref":"main","inputs":{"modus":"synk","utlost_av_endring":"true"}}`
+- `enabledConfigs`: nøyaktig de configene registeret leser (`<prosjekt>/<config>/<NØKKEL>` i `doppler`-feltene)
+- `name`: `doppler-synk-dispatch`
+
+Doppler lagrer en kopi av tokenet i hver webhook. Ved rotering må alle webhooks oppdateres (`PATCH /v3/webhooks/webhook/<slug>`).
+Merk at `utlost_av_endring=true` uten filter lar synken skrive alle Auth-mål som er påkoblet. Inputen er bare for webhooken.
+
+Test: legg `dev` midlertidig inn i `enabledConfigs`, sett en ufarlig nøkkel i `dev`, se etter en ny `workflow_dispatch`-kjøring
+(`gh run list --workflow <fil> --event workflow_dispatch`), slett nøkkelen og fjern `dev` fra `enabledConfigs` igjen.
