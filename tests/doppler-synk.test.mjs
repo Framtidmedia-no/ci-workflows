@@ -3,6 +3,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { readFileSync, writeFileSync, mkdtempSync, chmodSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 
 import { parseDopplerRef, validerRegister } from '../scripts/doppler-synk/register.mjs'
 import { hentVerdi, prefiks } from '../scripts/doppler-synk/doppler.mjs'
@@ -10,6 +15,7 @@ import { vaultLik, vaultSkriv } from '../scripts/doppler-synk/vault.mjs'
 import { authSkriv } from '../scripts/doppler-synk/auth.mjs'
 import { verifiser } from '../scripts/doppler-synk/verifiser.mjs'
 import { kjorSynk, formaterLinje, medVern, main } from '../scripts/doppler-synk/synk.mjs'
+import { sjekkRegister } from '../scripts/doppler-synk/sjekk-register.mjs'
 import { varsle } from '../scripts/doppler-synk/varsle.mjs'
 
 // ---------- register og validering ----------
@@ -27,7 +33,7 @@ function gyldig() {
         doppler: 'framtid-crm/prd/WEBHOOK_SECRET',
         paakoblet: true,
         mal: { type: 'vault', ref: REF, navn: 'webhook_secret' },
-        verifiser: { type: 'http', url: 'https://example.invalid/api/ping', forvent: [200], bearer_fra_vault: true },
+        verifiser: { type: 'http', url: `https://${REF}.supabase.co/functions/v1/ping`, forvent: [200], bearer_fra_vault: true },
       },
       {
         id: 'crm-auth-smtp',
@@ -58,6 +64,104 @@ test('validerRegister avviser Doppler-prosjekt utenfor doppler_prosjekter', () =
   const r = validerRegister(reg, refs)
   assert.equal(r.ok, false)
   assert.ok(r.feil.some((f) => f.includes('gange-rolv-catering')))
+})
+
+test('validerRegister: captcha-felt krever captcha-verifisering, smtp_pass krever auth-epost', () => {
+  // Captcha-secret med http-verifisering ville omgått sperren «verifiser før skriving».
+  const reg = gyldig()
+  reg.mal[1].mal.felt = 'security_captcha_secret'
+  reg.mal[1].verifiser = { type: 'http', url: `https://${REF}.supabase.co/auth/v1/health`, forvent: [200] }
+  let r = validerRegister(reg, refs)
+  assert.equal(r.ok, false)
+  assert.ok(r.feil.some((f) => f.includes('security_captcha_secret') && f.includes('captcha')), r.feil.join('|'))
+
+  const reg2 = gyldig()
+  reg2.mal[1].verifiser = { type: 'captcha' }
+  r = validerRegister(reg2, refs)
+  assert.equal(r.ok, false)
+  assert.ok(r.feil.some((f) => f.includes('smtp_pass') && f.includes('auth-epost')), r.feil.join('|'))
+
+  // Riktig paring godtas.
+  const reg3 = gyldig()
+  reg3.mal[1].mal.felt = 'security_captcha_secret'
+  reg3.mal[1].verifiser = { type: 'captcha' }
+  assert.deepEqual(validerRegister(reg3, refs), { ok: true, feil: [] })
+})
+
+test('validerRegister: captcha og auth-epost bare på auth-mål, http bare på vault-mål', () => {
+  const reg = gyldig()
+  reg.mal[0].verifiser = { type: 'captcha' }
+  let r = validerRegister(reg, refs)
+  assert.equal(r.ok, false)
+  assert.ok(r.feil.some((f) => f.includes('captcha') && f.includes('auth')), r.feil.join('|'))
+
+  const reg2 = gyldig()
+  reg2.mal[0].verifiser = { ...reg2.mal[1].verifiser }
+  r = validerRegister(reg2, refs)
+  assert.equal(r.ok, false)
+  assert.ok(r.feil.some((f) => f.includes('auth-epost')), r.feil.join('|'))
+
+  const reg3 = gyldig()
+  reg3.mal[1].verifiser = { type: 'http', url: `https://${REF}.supabase.co/auth/v1/health`, forvent: [200] }
+  r = validerRegister(reg3, refs)
+  assert.equal(r.ok, false)
+  assert.ok(r.feil.some((f) => f.includes('http') && f.includes('vault')), r.feil.join('|'))
+})
+
+test('validerRegister: verifiser.url må være https mot <ref>.supabase.co', () => {
+  // Verdien sendes som Bearer: en annen vert ville fått secreten.
+  for (const url of [
+    'https://angriper.example/ping',
+    `http://${REF}.supabase.co/functions/v1/ping`,
+    `https://${REF}.supabase.co.angriper.example/ping`,
+    'https://zzzzzzzzzzzzzzzzzzzz.supabase.co/functions/v1/ping',
+    `https://${REF}.supabase.co:8443/functions/v1/ping`,
+    `https://bruker@${REF}.supabase.co/functions/v1/ping`,
+    'ikke en url',
+  ]) {
+    const reg = gyldig()
+    reg.mal[0].verifiser.url = url
+    const r = validerRegister(reg, refs)
+    assert.equal(r.ok, false, url)
+    assert.ok(r.feil.some((f) => f.includes('verifiser.url')), `${url}: ${r.feil.join('|')}`)
+  }
+})
+
+test('validerRegister: gr-instans krever gange-rolv-prosjekter, framtid forbyr dem', () => {
+  const gr = { instans: 'gr', doppler_prosjekter: ['gange-rolv-catering', 'framtid-crm'], mal: [] }
+  let r = validerRegister(gr, refs)
+  assert.equal(r.ok, false)
+  assert.ok(r.feil.some((f) => f.includes('framtid-crm')), r.feil.join('|'))
+  assert.deepEqual(validerRegister({ instans: 'gr', doppler_prosjekter: ['gange-rolv-catering'], mal: [] }, refs), { ok: true, feil: [] })
+
+  const reg = gyldig()
+  reg.doppler_prosjekter.push('gange-rolv-catering')
+  r = validerRegister(reg, refs)
+  assert.equal(r.ok, false)
+  assert.ok(r.feil.some((f) => f.includes('gange-rolv-catering')), r.feil.join('|'))
+})
+
+test('validerRegister: id bare med a-z, 0-9 og bindestrek', () => {
+  for (const id of ['Store', 'med mellomrom', 'æøå', 'a_b', 'a/b', '`rm`']) {
+    const reg = gyldig()
+    reg.mal[0].id = id
+    const r = validerRegister(reg, refs)
+    assert.equal(r.ok, false, id)
+  }
+})
+
+test('sjekkRegister validerer registeret strukturelt med refs fra registeret selv', () => {
+  assert.deepEqual(sjekkRegister({ instans: 'framtid', doppler_prosjekter: [], mal: [] }), { ok: true, feil: [] })
+  assert.deepEqual(sjekkRegister(gyldig()), { ok: true, feil: [] })
+  const reg = gyldig()
+  reg.mal[1].verifiser = { type: 'captcha' }
+  assert.equal(sjekkRegister(reg).ok, false)
+  // Refs som ikke har Supabase-form godtas ikke bare fordi de står i registeret.
+  const reg2 = gyldig()
+  reg2.mal[0].mal.ref = 'IKKE-EN-REF'
+  reg2.mal[0].verifiser.url = 'https://IKKE-EN-REF.supabase.co/x'
+  assert.equal(sjekkRegister(reg2).ok, false)
+  assert.equal(sjekkRegister(null).ok, false)
 })
 
 test('validerRegister avviser Doppler-prosjekt utenfor listen i verifiser-ledd', () => {
@@ -1066,7 +1170,7 @@ async function kjorMain(w, args, { register: reg, env = {}, lesFeil = false } = 
 
 test('ingen verdi i noen formatert linje', async () => {
   const w = synkVerden({ vault: { a: 'ulik', b: 'lik' }, http: { '/functions/v1/b': 500 }, kast: new Set(['c']) })
-  const reg = register([vaultMal('a'), vaultMal('b'), vaultMal('c'), authSmtpMal(), authCaptchaMal()])
+  const reg = register([vaultMal('a'), vaultMal('b'), vaultMal('c'), authCaptchaMal()])
   const r = await kjorMain(w, ['--register', 'reg.json', '--modus', 'synk', '--utlost-av-endring'], { register: reg })
   assert.equal(r.kode, 1)
   assert.ok(r.ut.includes('zxcrps…'), r.ut)
@@ -1201,4 +1305,128 @@ test('kjorSynk: authSkriv som kaster gir FEIL i steg skriv', async () => {
   assert.match(r.detalj, /500/)
   assert.ok(!w.hva().includes('verifiser:/auth/v1/health'), 'ingen verifisering etter feilet skriving')
   utenSynkLekkasje(r.detalj)
+})
+
+// ---------- Final review fix-bølge ----------
+
+test('kjorSynk: captcha-feltet pre-verifiseres uansett verifiser-type, og skrives ikke ved feil', async () => {
+  // Registeret skal stoppe dette, men porten i synk.mjs knyttes til feltet, ikke til verifiser-typen.
+  const w = synkVerden({ http: { '/auth/v1/health': 500 } })
+  const m = authCaptchaMal({ verifiser: { type: 'http', url: `https://${S_REF}.supabase.co/auth/v1/health`, forvent: [200] } })
+  const [r] = await kjorSynk(w.fn, register([m]), synkOpts({ utlostAvEndring: true }))
+  assert.deepEqual(w.skrivinger(), [])
+  assert.deepEqual([r.status, r.steg], ['FEIL', 'verifiser'])
+  assert.match(r.detalj, /ikke skrevet/)
+})
+
+test('kjorSynk: mål som ikke rekker å starte innen totalbudsjettet får FEIL uten å kjøres', async () => {
+  let tid = 0
+  const w = synkVerden({ vault: { a: 'ulik', b: 'ulik', c: 'ulik' } })
+  // Hvert Doppler-kall «tar» 6 minutter på den falske klokka.
+  const fn = async (url, init) => {
+    if (new URL(url).hostname === 'api.doppler.com') tid += 6 * 60_000
+    return w.fn(url, init)
+  }
+  const res = await kjorSynk(fn, register([vaultMal('a'), vaultMal('b'), vaultMal('c'), authCaptchaMal()]), synkOpts({ totalMs: 10 * 60_000, naa: () => tid }))
+  assert.deepEqual(res.map((r) => r.id), ['a', 'b', 'c', 'catering-captcha'])
+  assert.deepEqual(res.map((r) => r.status), ['skrev', 'skrev', 'FEIL', 'FEIL'])
+  for (const r of res.slice(2)) assert.match(r.detalj, /tidsbudsjett brukt opp/)
+  assert.deepEqual(w.skrivinger(), ['vaultSkriv:a', 'vaultSkriv:b'])
+  assert.equal(w.kall.filter((k) => k.hva === 'doppler').length, 2, 'c og captcha skal ikke hentes')
+})
+
+test('kjorSynk: standard totalbudsjett er 15 minutter', async () => {
+  let tid = 0
+  const w = synkVerden()
+  const fn = async (url, init) => {
+    if (new URL(url).hostname === 'api.doppler.com') tid += 14 * 60_000
+    return w.fn(url, init)
+  }
+  const res = await kjorSynk(fn, register([vaultMal('a'), vaultMal('b'), vaultMal('c')]), synkOpts({ naa: () => tid }))
+  assert.deepEqual(res.map((r) => r.status), ['lik', 'lik', 'FEIL'])
+})
+
+// ---------- Workflows (doppler-synk.yml, doppler-synk-framtid.yml, selvtest.yml) ----------
+
+const lesWf = (navn) => readFileSync(new URL(`../.github/workflows/${navn}`, import.meta.url), 'utf8')
+
+/** Henter run-blokka i steget «Kjør synk» (uten innrykk), så guarden kan kjøres som ekte bash. */
+function synkSteg() {
+  const linjer = lesWf('doppler-synk.yml').split('\n')
+  const fra = linjer.findIndex((l) => l.trim() === '- name: Kjør synk')
+  const run = linjer.findIndex((l, i) => i > fra && l.trim() === 'run: |')
+  assert.ok(fra > -1 && run > fra, 'fant ikke steget Kjør synk')
+  const innrykk = linjer[run].indexOf('run') + 2
+  const blokk = []
+  for (const l of linjer.slice(run + 1)) {
+    if (l.trim() !== '' && l.search(/\S/) < innrykk) break
+    blokk.push(l.slice(innrykk))
+  }
+  return blokk.join('\n')
+}
+
+/** Kjører guarden med en falsk `node` som skriver ut argumentene, én per linje. */
+function kjorGuard(miljo) {
+  const dir = mkdtempSync(join(tmpdir(), 'doppler-synk-guard-'))
+  writeFileSync(join(dir, 'node'), '#!/bin/sh\nprintf "%s\\n" "$@"\n')
+  chmodSync(join(dir, 'node'), 0o755)
+  const r = spawnSync('bash', ['-c', synkSteg()], {
+    env: { PATH: `${dir}:/usr/bin:/bin`, REGISTER: 'reg.json', MODUS: 'synk', FILTER: '', UTLOST_AV_ENDRING: 'false', SKRIV_AUTH: 'false', ...miljo },
+    encoding: 'utf8',
+  })
+  return { kode: r.status, args: r.stdout.trim().split('\n'), feil: r.stderr }
+}
+
+test('doppler-synk.yml: skriv_auth krever filter og modus synk, og gir --utlost-av-endring', () => {
+  let r = kjorGuard({ SKRIV_AUTH: 'true', FILTER: 'crm-captcha' })
+  assert.equal(r.kode, 0, r.feil)
+  assert.ok(r.args.includes('--utlost-av-endring'), r.args.join(' '))
+  assert.deepEqual(r.args.slice(r.args.indexOf('--filter'), r.args.indexOf('--filter') + 2), ['--filter', 'crm-captcha'])
+
+  r = kjorGuard({ SKRIV_AUTH: 'true', FILTER: '' })
+  assert.equal(r.kode, 1)
+  assert.equal(r.args.join(''), '', 'node skal ikke kjøres')
+  r = kjorGuard({ SKRIV_AUTH: 'true', FILTER: 'crm-captcha', MODUS: 'bare_verifiser' })
+  assert.equal(r.kode, 1)
+  assert.equal(r.args.join(''), '')
+
+  // Uten skriv_auth og uten endring: ingen auth-skriving.
+  r = kjorGuard({})
+  assert.equal(r.kode, 0, r.feil)
+  assert.ok(!r.args.includes('--utlost-av-endring'))
+  r = kjorGuard({ UTLOST_AV_ENDRING: 'true' })
+  assert.ok(r.args.includes('--utlost-av-endring'))
+})
+
+test('doppler-synk.yml kjører motoren fra ci-workflows på ci-ref, registeret fra kalleren', () => {
+  const wf = lesWf('doppler-synk.yml')
+  assert.match(wf, /\n {6}ci-ref:\n/)
+  assert.match(wf, /\n {6}skriv_auth:\n {8}description: [^\n]+\n {8}type: boolean\n {8}default: false\n/)
+  assert.match(wf, /repository: Framtidmedia-no\/ci-workflows\n {10}ref: \$\{\{ inputs\.ci-ref \}\}\n {10}path: \.ci-workflows-doppler-synk\n/)
+  // Begge checkouts uten lagret token.
+  assert.equal((wf.match(/actions\/checkout@/g) ?? []).length, 2)
+  assert.equal((wf.match(/persist-credentials: false/g) ?? []).length, 2)
+  const steg = synkSteg()
+  assert.match(steg, /node \.ci-workflows-doppler-synk\/scripts\/doppler-synk\/synk\.mjs "\$\{args\[@\]\}"/)
+  assert.ok(!/node scripts\/doppler-synk/.test(steg), 'skal ikke kjøre kallerens kopi av motoren')
+  assert.match(wf, /SKRIV_AUTH: \$\{\{ inputs\.skriv_auth \}\}/)
+  assert.match(wf, /timeout-minutes: 25\n/)
+  assert.match(wf, /^permissions: \{\}$/m)
+})
+
+test('doppler-synk-framtid.yml: felles kø, skriv_auth og ci-ref videresendes', () => {
+  const wf = lesWf('doppler-synk-framtid.yml')
+  assert.match(wf, /concurrency:\n {2}group: doppler-synk-framtid\n {2}cancel-in-progress: false\n/)
+  assert.match(wf, /\n {6}skriv_auth:\n {8}description: [^\n]+\n {8}type: boolean\n {8}default: false\n/)
+  assert.match(wf, /ci-ref: \$\{\{ github\.sha \}\}/)
+  assert.match(wf, /skriv_auth: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.skriv_auth \}\}/)
+  assert.match(wf, /utlost_av_endring: \$\{\{ github\.event_name == 'repository_dispatch' \}\}/)
+})
+
+test('selvtest sjekker Framtid-registeret, og registeret er gyldig', () => {
+  assert.match(lesWf('selvtest.yml'), /- run: node scripts\/doppler-synk\/sjekk-register\.mjs doppler-synk-framtid\.json\n/)
+  const skript = fileURLToPath(new URL('../scripts/doppler-synk/sjekk-register.mjs', import.meta.url))
+  const reg = fileURLToPath(new URL('../doppler-synk-framtid.json', import.meta.url))
+  const r = spawnSync(process.execPath, [skript, reg], { encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
 })

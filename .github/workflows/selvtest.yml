@@ -32,6 +32,7 @@ jobs:
         with:
           node-version: '24'
       - run: node --test tests/doppler-synk.test.mjs
+      - run: node scripts/doppler-synk/sjekk-register.mjs doppler-synk-framtid.json
   tree-gronn:
     name: tree-gronn.yml gjenbruker bare bevist grønt og kjører alt ved tvil
     runs-on: ubuntu-latest

@@ -1,6 +1,7 @@
 # Doppler-synk for Framtid Tech AS. Registeret er doppler-synk-framtid.json (Framtid og Gange-Rolv deles aldri).
 # Secrets ligger bare i environment `doppler-synk` (begrenset til main) og hentes av den kalte jobben.
 # Jobben hoppes over til repo-variabelen DOPPLER_SYNK_AKTIV er satt til 'true' (infrastrukturen finnes ikke før det).
+# Første Auth-skriving for et nytt mål: workflow_dispatch med modus synk, filter <id> og skriv_auth.
 name: Doppler-synk Framtid
 
 on:
@@ -19,13 +20,19 @@ on:
         description: Valgfri id eller ref som begrenser kjøringen til ett mål
         type: string
         default: ''
+      skriv_auth:
+        description: Skriv Auth-målet i filter (første påkobling; krever filter og modus synk)
+        type: boolean
+        default: false
   repository_dispatch:
     types: [doppler-endret]
 
-# Kjøringer går i kø og avbrytes aldri midt i en skriving. Egen gruppe per utløser, så en ventende
-# repository_dispatch (utlost_av_endring) ikke erstattes av en schedule-kjøring.
+# Én felles kø: kjøringer avbrytes aldri midt i en skriving, og to kjøringer skriver aldri samtidig.
+# GitHub holder bare én ventende kjøring per gruppe, så en ventende kjøring utløst av en endring
+# (utlost_av_endring) kan bli erstattet av en nyere ventende kjøring. Vault rettes uansett av neste
+# nattlige kjøring; en Auth-endring som ble erstattet, må kjøres på nytt med skriv_auth.
 concurrency:
-  group: doppler-synk-framtid-${{ github.event_name }}
+  group: doppler-synk-framtid
   cancel-in-progress: false
 
 permissions: {}
@@ -38,7 +45,9 @@ jobs:
       contents: read
     uses: ./.github/workflows/doppler-synk.yml
     with:
+      ci-ref: ${{ github.sha }}
       register: doppler-synk-framtid.json
       modus: ${{ github.event_name == 'workflow_dispatch' && inputs.modus || 'synk' }}
       filter: ${{ github.event_name == 'workflow_dispatch' && inputs.filter || '' }}
       utlost_av_endring: ${{ github.event_name == 'repository_dispatch' }}
+      skriv_auth: ${{ github.event_name == 'workflow_dispatch' && inputs.skriv_auth }}

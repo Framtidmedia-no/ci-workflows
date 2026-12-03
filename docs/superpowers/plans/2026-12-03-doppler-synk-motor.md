@@ -10,7 +10,7 @@ linear: FRA-2250
 
 **Architecture:** Rene `.mjs`-moduler uten avhengigheter i `scripts/doppler-synk/` (samme mønster som `scripts/sentry-agent/`), testet med `node --test`. En gjenbrukbar workflow `doppler-synk.yml` (`workflow_call`) kjører motoren; Framtid kaller den fra ci-workflows, GR fra et eget repo i Gange-Rolv-AS, SHA-pinnet. All I/O (Doppler, Supabase Management API, Resend, Cloudflare, Slack, Kuma) går gjennom en injisert `fetch`, så testene kjører uten nett.
 
-**Tech Stack:** Node 22 (`node:test`, global `fetch`), GitHub Actions, Doppler API v3, Supabase Management API v1, Supabase Auth admin API, Resend API, Cloudflare Turnstile `siteverify`.
+**Tech Stack:** Node 22+ (`node:test`, global `fetch`; workflowen bruker den Node-versjonen `actions/setup-node` er pinnet til i `doppler-synk.yml`, i dag `node-version: '24'`), GitHub Actions, Doppler API v3, Supabase Management API v1, Supabase Auth admin API, Resend API, Cloudflare Turnstile `siteverify`.
 
 **Spec:** `docs/superpowers/specs/2026-12-03-doppler-alt-synk-design.md` (godkjent av Frank 03.12.2026). Driftsrapporten og onboarding-bølgen får egne planer etter denne.
 

@@ -2,13 +2,27 @@
 # Doppler er kilden, motoren skriver til mål (Supabase, Vercel m.fl.), verifiserer med ekte kall og varsler i Slack bare ved feil.
 # Secrets lagres bare i environment `doppler-synk`, som er begrenset til `main`, aldri på repo- eller org-nivå.
 # Den kalte jobben har `environment`, så `secrets.*` hentes derfra. De sendes til steget bare via env:, aldri via uttrykk i run:.
+# Motoren hentes alltid fra Framtidmedia-no/ci-workflows på `ci-ref` (aldri fra kallerens repo); registeret
+# ligger i kallerens checkout.
+#
+# Kall fra et repo:
+#   jobs:
+#     synk:
+#       uses: Framtidmedia-no/ci-workflows/.github/workflows/doppler-synk.yml@<sha>
+#       with:
+#         ci-ref: <samme sha>
+#         register: <registerfil>.json
 name: Doppler-synk
 
 on:
   workflow_call:
     inputs:
+      ci-ref:
+        description: Ref i ci-workflows som motoren (scripts/doppler-synk) hentes fra (bruk samme SHA som i uses)
+        type: string
+        default: main
       register:
-        description: Sti til registerfila (JSON) i dette repoet
+        description: Sti til registerfila (JSON) i kallerens repo
         type: string
         required: true
       modus:
@@ -23,6 +37,10 @@ on:
         description: true når kjøringen er utløst av en Doppler-endring (da kan auth-mål skrives)
         type: boolean
         default: false
+      skriv_auth:
+        description: Manuell første Auth-skriving for ett mål (krever filter og modus synk)
+        type: boolean
+        default: false
       environment:
         description: Navnet på GitHub-environmentet som holder secrets (hver instans har sitt eget)
         type: string
@@ -34,7 +52,8 @@ jobs:
   synk:
     name: Doppler-synk
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Motoren har eget totalbudsjett på 15 min for å starte nye mål; resten er margin for siste mål og varsling.
+    timeout-minutes: 25
     environment: ${{ inputs.environment }}
     permissions:
       contents: read
@@ -42,9 +61,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Framtidmedia-no/ci-workflows
+          ref: ${{ inputs.ci-ref }}
+          path: .ci-workflows-doppler-synk
+          sparse-checkout: scripts/doppler-synk
+          persist-credentials: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '24'
+          package-manager-cache: false
       - name: Kjør synk
         env:
           DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
@@ -55,11 +82,17 @@ jobs:
           MODUS: ${{ inputs.modus }}
           FILTER: ${{ inputs.filter }}
           UTLOST_AV_ENDRING: ${{ inputs.utlost_av_endring }}
+          SKRIV_AUTH: ${{ inputs.skriv_auth }}
         run: |
           case "$MODUS" in synk|bare_verifiser) ;; *) echo "Ugyldig modus" >&2; exit 1 ;; esac
           case "$FILTER" in -*) echo "Ugyldig filter" >&2; exit 1 ;; esac
           case "$REGISTER" in /*|*..*) echo "Ugyldig registersti" >&2; exit 1 ;; esac
+          # Manuell Auth-skriving gjelder bare ett mål om gangen og bare i synk-modus.
+          if [ "$SKRIV_AUTH" = "true" ] && { [ -z "$FILTER" ] || [ "$MODUS" != "synk" ]; }; then
+            echo "skriv_auth krever filter og modus synk" >&2
+            exit 1
+          fi
           args=(--register "$REGISTER" --modus "$MODUS")
           if [ -n "$FILTER" ]; then args+=(--filter "$FILTER"); fi
-          if [ "$UTLOST_AV_ENDRING" = "true" ]; then args+=(--utlost-av-endring); fi
-          node scripts/doppler-synk/synk.mjs "${args[@]}"
+          if [ "$UTLOST_AV_ENDRING" = "true" ] || [ "$SKRIV_AUTH" = "true" ]; then args+=(--utlost-av-endring); fi
+          node .ci-workflows-doppler-synk/scripts/doppler-synk/synk.mjs "${args[@]}"

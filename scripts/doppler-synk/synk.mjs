@@ -7,6 +7,8 @@
 // - Auth skrives bare når kjøringen er utløst av en Doppler-endring (`utlostAvEndring`).
 // - Alle Vault-mål kjøres før alle Auth-mål.
 // - Captcha-secret verifiseres mot Turnstile FØR den skrives, og skrives ikke hvis det feiler.
+//   Porten er knyttet til feltet (security_captcha_secret), ikke til verifiser-typen i registeret.
+// - Totalbudsjett (standard 15 min): mål som ikke rekker å starte innen budsjettet får FEIL uten å kjøres.
 //
 // Sikkerhet: utdata (linjer, Slack, feilmeldinger) bygges av id, ref, mål, steg, status og faste
 // tekster. Verdier og token vaskes i tillegg bort fra hver detalj som et siste vern.
@@ -29,6 +31,7 @@ import { varsle, varsleAvbrudd } from './varsle.mjs'
 
 export const MODUSER = ['synk', 'bare_verifiser']
 const STANDARD_TIMEOUT_MS = 30_000
+const STANDARD_TOTAL_MS = 15 * 60_000
 const PROSJEKTER_URL = 'https://api.supabase.com/v1/projects'
 const GYLDIG_REF = /^[a-z]{20}$/
 
@@ -82,7 +85,9 @@ function hindring(m, { modus, utlostAvEndring }) {
  * @param {typeof fetch} fetchFn
  * @param {{ instans: string, mal: object[] }} reg  Validert register
  * @param {{ modus: 'synk'|'bare_verifiser', filter?: string, utlostAvEndring: boolean,
- *           tokens: { doppler: string, supabase: string } }} opts
+ *           tokens: { doppler: string, supabase: string },
+ *           totalMs?: number, naa?: () => number }} opts  totalMs: tidsbudsjett for hele kjøringen
+ *           (standard 15 min); naa: klokke i ms (standard Date.now, settes i tester)
  * @returns {Promise<Array<{ id: string, ref: string, mal: string, steg: 'hent'|'sammenlign'|'skriv'|'verifiser',
  *           status: 'lik'|'skrev'|'verifisert'|'FEIL', detalj: string }>>}
  */
@@ -96,9 +101,20 @@ export async function kjorSynk(fetchFn, reg, opts) {
   // Vault først, så Auth (Auth-feil kan stenge innlogging, så den kjøres sist).
   const rekkefolge = [...valgt.filter((m) => m.mal?.type === 'vault'), ...valgt.filter((m) => m.mal?.type === 'auth')]
 
+  const naa = typeof opts.naa === 'function' ? opts.naa : Date.now
+  const totalMs = Number.isFinite(opts.totalMs) && opts.totalMs > 0 ? opts.totalMs : STANDARD_TOTAL_MS
+  const start = naa()
+
   const resultater = []
   // Sekvensielt: Auth skal ikke starte før Vault er ferdig, og prod-skrivinger skal ikke gå i parallell.
-  for (const m of rekkefolge) resultater.push(await kjorMal(fetchFn, m, opts))
+  for (const m of rekkefolge) {
+    // Et mål som er startet fullføres (medVern begrenser hvert kall); nye mål startes ikke etter budsjettet.
+    if (naa() - start >= totalMs) {
+      resultater.push({ id: m.id, ref: m.mal?.ref, mal: malNavn(m), steg: 'hent', status: 'FEIL', detalj: 'tidsbudsjett brukt opp, ikke kjørt' })
+      continue
+    }
+    resultater.push(await kjorMal(fetchFn, m, opts))
+  }
   return resultater
 }
 
@@ -147,7 +163,7 @@ async function kjorAuth(fetchFn, m, verdi, ctx, grunn, tokens, settSteg) {
   const skriv = grunn === null
 
   // Captcha: feil secret stenger innlogging, så den bevises mot Turnstile før den skrives.
-  if (skriv && m.verifiser?.type === 'captcha') {
+  if (skriv && felt === 'security_captcha_secret') {
     settSteg('verifiser')
     const v = await verifiser(fetchFn, m, ctx)
     if (!v.ok) return { steg: 'verifiser', status: 'FEIL', detalj: `${v.detalj}; ikke skrevet` }

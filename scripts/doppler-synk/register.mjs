@@ -9,6 +9,25 @@ export const INSTANSER = ['framtid', 'gr']
 export const AUTH_FELT = ['smtp_pass', 'security_captcha_secret']
 export const MAL_TYPER = ['vault', 'auth']
 export const VERIFISER_TYPER = ['http', 'auth-epost', 'captcha']
+// Doppler-prosjekter til Gange-Rolv har dette prefikset; det skiller instansene i tillegg til listen.
+export const GR_PREFIKS = 'gange-rolv-'
+const GYLDIG_ID = /^[a-z0-9-]+$/
+// Hvilken verifisering hvert Auth-felt må ha. Captcha-secreten må bevises mot Turnstile før den
+// skrives, så den kan ikke få en annen (svakere) verifisering via registeret.
+const AUTH_VERIFISERING = { smtp_pass: 'auth-epost', security_captcha_secret: 'captcha' }
+// Hvilke mål-typer hver verifisering er lov på.
+const VERIFISERING_MAL = { http: 'vault', 'auth-epost': 'auth', captcha: 'auth' }
+
+/** Sant hvis url er https mot nøyaktig <ref>.supabase.co (standardport, uten brukerinfo). */
+function erSupabaseUrl(url, ref) {
+  let u
+  try {
+    u = new URL(url)
+  } catch {
+    return false
+  }
+  return u.protocol === 'https:' && u.hostname === `${ref}.supabase.co` && u.port === '' && u.username === '' && u.password === ''
+}
 
 /** Leser 'prosjekt/config/NAVN'. Kaster hvis formatet ikke er nøyaktig tre ikke-tomme ledd. */
 export function parseDopplerRef(s) {
@@ -40,6 +59,12 @@ export function validerRegister(reg, refs) {
   const prosjekter = Array.isArray(reg.doppler_prosjekter) ? reg.doppler_prosjekter : null
   if (!prosjekter || !prosjekter.every(erTekst)) feil.push('doppler_prosjekter må være en liste med tekst')
   const tillatt = new Set(prosjekter ?? [])
+  // Framtid og Gange-Rolv blandes aldri: gr har bare gange-rolv-prosjekter, framtid ingen.
+  for (const p of (prosjekter ?? []).filter(erTekst)) {
+    const erGr = p.startsWith(GR_PREFIKS)
+    if (reg.instans === 'gr' && !erGr) feil.push(`Doppler-prosjektet «${p}» starter ikke med ${GR_PREFIKS} og hører ikke til instansen gr`)
+    if (reg.instans === 'framtid' && erGr) feil.push(`Doppler-prosjektet «${p}» starter med ${GR_PREFIKS} og hører ikke til instansen framtid`)
+  }
 
   if (!Array.isArray(reg.mal)) {
     feil.push('mal må være en liste')
@@ -60,13 +85,14 @@ export function validerRegister(reg, refs) {
 
   const sett = new Set()
   for (const [i, m] of reg.mal.entries()) {
-    const navn = erTekst(m?.id) ? m.id : `mal[${i}]`
+    const navn = typeof m?.id === 'string' && GYLDIG_ID.test(m.id) ? m.id : `mal[${i}]`
     if (m === null || typeof m !== 'object') {
       feil.push(`${navn}: må være et objekt`)
       continue
     }
 
     if (!erTekst(m.id)) feil.push(`${navn}: mangler id`)
+    else if (!GYLDIG_ID.test(m.id)) feil.push(`mal[${i}]: id kan bare ha a-z, 0-9 og bindestrek`)
     else if (sett.has(m.id)) feil.push(`Duplikat id «${m.id}»`)
     else sett.add(m.id)
 
@@ -90,12 +116,22 @@ export function validerRegister(reg, refs) {
       feil.push(`${navn}: mangler verifiser`)
     } else if (!VERIFISER_TYPER.includes(v.type)) {
       feil.push(`${navn}: ukjent verifiser-type «${v.type}» (tillatt: ${VERIFISER_TYPER.join(', ')})`)
-    } else if (v.type === 'http') {
+    } else {
+      if (MAL_TYPER.includes(mal?.type) && VERIFISERING_MAL[v.type] !== mal.type) {
+        feil.push(`${navn}: verifiser-type «${v.type}» er bare lov på ${VERIFISERING_MAL[v.type]}-mål`)
+      }
+      if (mal?.type === 'auth' && AUTH_FELT.includes(mal.felt) && AUTH_VERIFISERING[mal.felt] !== v.type) {
+        feil.push(`${navn}: auth-feltet ${mal.felt} krever verifiser-type «${AUTH_VERIFISERING[mal.felt]}»`)
+      }
+    }
+    if (v?.type === 'http') {
+      // Verdien kan sendes som Bearer, så kallet må gå til målets eget Supabase-prosjekt.
       if (!erTekst(v.url)) feil.push(`${navn}: verifiser.url mangler`)
+      else if (!erTekst(mal?.ref) || !erSupabaseUrl(v.url, mal.ref)) feil.push(`${navn}: verifiser.url må være https mot <mal.ref>.supabase.co`)
       if (!Array.isArray(v.forvent) || v.forvent.length === 0 || !v.forvent.every(Number.isInteger)) {
         feil.push(`${navn}: verifiser.forvent må være en liste med statuskoder`)
       }
-    } else if (v.type === 'auth-epost') {
+    } else if (v?.type === 'auth-epost') {
       sjekkDoppler(v.service_role, `${navn}.verifiser.service_role`)
       sjekkDoppler(v.resend, `${navn}.verifiser.resend`)
     }
