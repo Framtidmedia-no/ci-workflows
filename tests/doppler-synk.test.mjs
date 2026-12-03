@@ -2016,3 +2016,111 @@ test('main uten OAuth-env: Auth skrives med bot-token som før', async () => {
   assert.ok(!w.hva().includes('oauth'))
   assert.equal(w.kall.find((k) => k.hva === 'authSkriv:security_captcha_secret').init.headers.Authorization, `Bearer ${S_SB_TOKEN}`)
 })
+
+// ---------- Endringssjekk med hashlager (FRA-2250) ----------
+
+const H_REF = 'doppler-synk-framtid/prd/SYNK_AUTH_HASHER'
+const H_ENV = { ...O_ENV, SYNK_HASH_DOPPLER_REF: H_REF }
+const sha = (v) => createHash('sha256').update(v).digest('hex')
+
+/** oauthVerden der Doppler-secreten SYNK_AUTH_HASHER har `lager` (objekt) eller mangler (null). */
+function hashVerden({ lager = {}, ...rest } = {}) {
+  const w = oauthVerden(rest)
+  const indre = w.fn
+  w.fn = async (url, init = {}) => {
+    const u = new URL(url)
+    if (u.hostname === 'api.doppler.com' && u.searchParams.get('name') === 'SYNK_AUTH_HASHER') {
+      w.kall.push({ hva: 'hashLes', url, init })
+      if (lager === null) return { ok: false, status: 404, json: async () => ({}) }
+      return { ok: true, status: 200, json: async () => ({ value: { computed: JSON.stringify(lager) } }) }
+    }
+    return indre(url, init)
+  }
+  return w
+}
+const lagretLager = (w) => {
+  const k = w.kall.filter((k) => k.hva === 'dopplerSkriv').find((k) => JSON.parse(k.init.body).secrets.SYNK_AUTH_HASHER)
+  return k ? JSON.parse(JSON.parse(k.init.body).secrets.SYNK_AUTH_HASHER) : undefined
+}
+const ENDR = ['--register', 'reg.json', '--modus', 'synk', '--endringssjekk']
+
+test('endringssjekk uten endring: ingen refresh, ingen skriving, ingen verifisering, ingen Kuma', async () => {
+  const w = hashVerden({ lager: { 'catering-captcha': sha(S_VERDI) } })
+  const r = await kjorMain(w, ENDR, { register: register([vaultMal('a'), authCaptchaMal()]), env: H_ENV })
+  assert.equal(r.kode, 0, r.ut + r.feil)
+  const hva = w.hva()
+  for (const h of ['oauth', 'turnstile', 'kuma', 'dopplerSkriv']) assert.ok(!hva.includes(h), `${h}: ${hva.join(',')}`)
+  assert.ok(!hva.some((h) => h.startsWith('authSkriv') || h.startsWith('vault')), hva.join(','))
+  assert.match(r.ut, /ingen endring/i)
+})
+
+test('endringssjekk med endret hash: refresh, skriver bare det målet og lagrer ny hash (aldri verdien)', async () => {
+  const w = hashVerden({ lager: { 'catering-captcha': sha('gammel') } })
+  const r = await kjorMain(w, ENDR, { register: register([vaultMal('a'), authCaptchaMal()]), env: H_ENV })
+  assert.equal(r.kode, 0, r.ut + r.feil)
+  const hva = w.hva()
+  assert.ok(hva.includes('oauth'))
+  assert.equal(hva.filter((h) => h.startsWith('authSkriv')).length, 1)
+  assert.ok(!hva.some((h) => h.startsWith('vault')), 'Vault tas av nattkjøringen')
+  assert.deepEqual(lagretLager(w), { 'catering-captcha': sha(S_VERDI) })
+  for (const k of w.kall.filter((k) => k.hva === 'dopplerSkriv')) assert.ok(!k.init.body.includes(S_VERDI))
+  assert.ok(!hva.includes('kuma'))
+  utenOAuthLekkasje(r.ut + r.feil)
+  utenSynkLekkasje(r.ut + r.feil)
+})
+
+test('endringssjekk: manglende hashlager (404) regnes som endring', async () => {
+  const w = hashVerden({ lager: null })
+  const r = await kjorMain(w, ENDR, { register: register([authCaptchaMal()]), env: H_ENV })
+  assert.equal(r.kode, 0, r.ut + r.feil)
+  assert.ok(w.hva().some((h) => h.startsWith('authSkriv')))
+  assert.deepEqual(lagretLager(w), { 'catering-captcha': sha(S_VERDI) })
+})
+
+test('endringssjekk: feilet verifisering lagrer ikke hash, og andre hasher beholdes', async () => {
+  const w = hashVerden({ lager: { annen: 'x', 'catering-captcha': sha('gammel') }, turnstile: ['invalid-input-secret'] })
+  const r = await kjorMain(w, ENDR, { register: register([authCaptchaMal()]), env: H_ENV })
+  assert.equal(r.kode, 1)
+  assert.equal(lagretLager(w), undefined)
+})
+
+test('endringssjekk: lagring beholder hasher for andre mål', async () => {
+  const w = hashVerden({ lager: { annen: 'x' } })
+  await kjorMain(w, ENDR, { register: register([authCaptchaMal()]), env: H_ENV })
+  assert.deepEqual(lagretLager(w), { annen: 'x', 'catering-captcha': sha(S_VERDI) })
+})
+
+test('webhook-kjøring (utløst av endring) hopper over Auth-mål med uendret hash, men kjører Vault', async () => {
+  const w = hashVerden({ lager: { 'catering-captcha': sha(S_VERDI) }, vault: { a: 'ulik' } })
+  const r = await kjorMain(w, ['--register', 'reg.json', '--modus', 'synk', '--utlost-av-endring'], { register: register([vaultMal('a'), authCaptchaMal()]), env: H_ENV })
+  assert.equal(r.kode, 0, r.ut + r.feil)
+  const hva = w.hva()
+  assert.ok(!hva.includes('oauth') && !hva.some((h) => h.startsWith('authSkriv')), hva.join(','))
+  assert.ok(hva.includes('vaultSkriv:a'))
+})
+
+test('webhook-kjøring med endret hash skriver og lagrer hash', async () => {
+  const w = hashVerden({ lager: {} })
+  const r = await kjorMain(w, ['--register', 'reg.json', '--modus', 'synk', '--utlost-av-endring'], { register: register([authCaptchaMal()]), env: H_ENV })
+  assert.equal(r.kode, 0, r.ut + r.feil)
+  assert.ok(w.hva().some((h) => h.startsWith('authSkriv')))
+  assert.deepEqual(lagretLager(w), { 'catering-captcha': sha(S_VERDI) })
+})
+
+test('skriv_auth (--bare-id) skriver selv om hashen er uendret, og lagrer hash', async () => {
+  const w = hashVerden({ lager: { 'catering-captcha': sha(S_VERDI) } })
+  const r = await kjorMain(w, ['--register', 'reg.json', '--modus', 'synk', '--utlost-av-endring', '--bare-id', '--filter', 'catering-captcha'], {
+    register: register([authCaptchaMal()]),
+    env: H_ENV,
+  })
+  assert.equal(r.kode, 0, r.ut + r.feil)
+  assert.ok(w.hva().some((h) => h.startsWith('authSkriv')))
+})
+
+test('endringssjekk uten hashlager-konfig gir exit 1 uten kall', async () => {
+  const w = hashVerden()
+  const r = await kjorMain(w, ENDR, { register: register([authCaptchaMal()]), env: O_ENV })
+  assert.equal(r.kode, 1)
+  assert.equal(w.kall.length, 0)
+  assert.match(r.feil, /hashlager/i)
+})

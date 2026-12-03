@@ -51,12 +51,12 @@ export async function hentOAuthToken(fetchFn, { clientId, clientSecret, refreshT
  */
 export async function lagreIDoppler(fetchFn, skrivToken, ref, verdi) {
   if (typeof skrivToken !== 'string' || skrivToken === '') throw new Error('Doppler-skrivetoken mangler')
-  if (typeof verdi !== 'string' || verdi === '') throw new Error('Tom verdi avvist for refresh token')
+  if (typeof verdi !== 'string' || verdi === '') throw new Error('Tom verdi avvist for Doppler-secreten')
   let deler
   try {
     deler = parseDopplerRef(ref)
   } catch {
-    throw new Error('Ugyldig Doppler-ref for refresh token')
+    throw new Error('Ugyldig Doppler-ref for lagring')
   }
   const { prosjekt, config, navn } = deler
   let res
@@ -67,7 +67,7 @@ export async function lagreIDoppler(fetchFn, skrivToken, ref, verdi) {
       body: JSON.stringify({ project: prosjekt, config, secrets: { [navn]: verdi } }),
     })
   } catch {
-    throw new Error('Doppler-kall feilet ved lagring av refresh token')
+    throw new Error('Doppler-kall feilet ved lagring')
   }
-  if (!res.ok) throw new Error(`Doppler svarte ${res.status} ved lagring av refresh token`)
+  if (!res.ok) throw new Error(`Doppler svarte ${res.status} ved lagring`)
 }
