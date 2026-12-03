@@ -1,1 +1,190 @@
-{"instans":"framtid","doppler_prosjekter":[],"mal":[]}
+{
+  "instans": "framtid",
+  "doppler_prosjekter": [
+    "widget-plattform",
+    "vegsundno",
+    "vegsundbakken-eiendom",
+    "somify",
+    "publify",
+    "kampanjesystem",
+    "mobile-drift",
+    "framtidmediatech",
+    "framtidtech-studio",
+    "framtidmedia-no",
+    "framtidtech-innhold",
+    "framtid-synk-verifisering"
+  ],
+  "mal": [
+    {
+      "id": "widget-plattform-smtp-pass",
+      "doppler": "widget-plattform/prd/RESEND_API_KEY",
+      "paakoblet": false,
+      "mal": {
+        "type": "auth",
+        "ref": "sjdqjniilhgcorbbxzon",
+        "felt": "smtp_pass"
+      },
+      "verifiser": {
+        "type": "auth-epost",
+        "service_role": "widget-plattform/prd/SUPABASE_SERVICE_ROLE_KEY",
+        "resend": "framtid-synk-verifisering/prd/RESEND_API_KEY_LES"
+      }
+    },
+    {
+      "id": "vegsundno-smtp-pass",
+      "doppler": "vegsundno/prd/RESEND_API_KEY",
+      "paakoblet": false,
+      "mal": {
+        "type": "auth",
+        "ref": "tsyfoaxcoxposaiynvip",
+        "felt": "smtp_pass"
+      },
+      "verifiser": {
+        "type": "auth-epost",
+        "service_role": "vegsundno/prd/SUPABASE_SERVICE_ROLE_KEY",
+        "resend": "framtid-synk-verifisering/prd/RESEND_API_KEY_LES"
+      }
+    },
+    {
+      "id": "vegsundbakken-eiendom-smtp-pass",
+      "doppler": "vegsundbakken-eiendom/prd/RESEND_API_KEY",
+      "paakoblet": false,
+      "mal": {
+        "type": "auth",
+        "ref": "ejifhvicjqpwzoupgskh",
+        "felt": "smtp_pass"
+      },
+      "verifiser": {
+        "type": "auth-epost",
+        "service_role": "vegsundbakken-eiendom/prd/SUPABASE_SERVICE_ROLE_KEY",
+        "resend": "framtid-synk-verifisering/prd/RESEND_API_KEY_LES"
+      }
+    },
+    {
+      "id": "somify-smtp-pass",
+      "doppler": "somify/prd/RESEND_API_KEY",
+      "paakoblet": false,
+      "mal": {
+        "type": "auth",
+        "ref": "fvzehzsivwdbidgpoimr",
+        "felt": "smtp_pass"
+      },
+      "verifiser": {
+        "type": "auth-epost",
+        "service_role": "somify/prd/SUPABASE_SERVICE_ROLE_KEY",
+        "resend": "framtid-synk-verifisering/prd/RESEND_API_KEY_LES"
+      }
+    },
+    {
+      "id": "publify-smtp-pass",
+      "doppler": "publify/prd/RESEND_API_KEY",
+      "paakoblet": false,
+      "mal": {
+        "type": "auth",
+        "ref": "wkrpyadbnoxzikjgftnz",
+        "felt": "smtp_pass"
+      },
+      "verifiser": {
+        "type": "auth-epost",
+        "service_role": "publify/prd/SUPABASE_SERVICE_ROLE_KEY",
+        "resend": "framtid-synk-verifisering/prd/RESEND_API_KEY_LES"
+      }
+    },
+    {
+      "id": "kampanjesystem-smtp-pass",
+      "doppler": "kampanjesystem/prd/RESEND_API_KEY",
+      "paakoblet": false,
+      "mal": {
+        "type": "auth",
+        "ref": "auaewalxnehxbjhsupbc",
+        "felt": "smtp_pass"
+      },
+      "verifiser": {
+        "type": "auth-epost",
+        "service_role": "kampanjesystem/prd/SUPABASE_SERVICE_ROLE_KEY",
+        "resend": "framtid-synk-verifisering/prd/RESEND_API_KEY_LES"
+      }
+    },
+    {
+      "id": "mobile-drift-smtp-pass",
+      "doppler": "mobile-drift/prd/RESEND_API_KEY",
+      "paakoblet": false,
+      "mal": {
+        "type": "auth",
+        "ref": "vdnyvzcirhejutiqvjqu",
+        "felt": "smtp_pass"
+      },
+      "verifiser": {
+        "type": "auth-epost",
+        "service_role": "mobile-drift/prd/SUPABASE_SERVICE_ROLE_KEY",
+        "resend": "framtid-synk-verifisering/prd/RESEND_API_KEY_LES",
+        "rydd": [
+          {
+            "tabell": "public.profil",
+            "kolonne": "epost"
+          }
+        ]
+      }
+    },
+    {
+      "id": "framtidmediatech-smtp-pass",
+      "doppler": "framtidmediatech/prd/RESEND_API_KEY",
+      "paakoblet": false,
+      "mal": {
+        "type": "auth",
+        "ref": "mrivzvrfygotuqjioilv",
+        "felt": "smtp_pass"
+      },
+      "verifiser": {
+        "type": "auth-epost",
+        "service_role": "framtidmediatech/prd/SUPABASE_SERVICE_ROLE_KEY",
+        "resend": "framtid-synk-verifisering/prd/RESEND_API_KEY_LES"
+      }
+    },
+    {
+      "id": "framtidtech-studio-smtp-pass",
+      "doppler": "framtidtech-studio/prd/RESEND_API_KEY",
+      "paakoblet": false,
+      "mal": {
+        "type": "auth",
+        "ref": "magjvcpufhbhygcenhtb",
+        "felt": "smtp_pass"
+      },
+      "verifiser": {
+        "type": "auth-epost",
+        "service_role": "framtidtech-studio/prd/SUPABASE_SERVICE_ROLE_KEY",
+        "resend": "framtid-synk-verifisering/prd/RESEND_API_KEY_LES"
+      }
+    },
+    {
+      "id": "framtidmedia-no-smtp-pass",
+      "doppler": "framtidmedia-no/prd/RESEND_API_KEY",
+      "paakoblet": false,
+      "mal": {
+        "type": "auth",
+        "ref": "xrrrrpdajddshjarbslq",
+        "felt": "smtp_pass"
+      },
+      "verifiser": {
+        "type": "auth-epost",
+        "service_role": "framtidmedia-no/prd/SUPABASE_SERVICE_ROLE_KEY",
+        "resend": "framtid-synk-verifisering/prd/RESEND_API_KEY_LES"
+      }
+    },
+    {
+      "id": "framtidtech-innhold-smtp-pass",
+      "doppler": "framtidtech-innhold/prd/RESEND_API_KEY",
+      "paakoblet": false,
+      "mal": {
+        "type": "auth",
+        "ref": "qkmbbzuufcrcykgamoff",
+        "felt": "smtp_pass"
+      },
+      "verifiser": {
+        "type": "auth-epost",
+        "service_role": "framtidtech-innhold/prd/SUPABASE_SERVICE_ROLE_KEY",
+        "resend": "framtid-synk-verifisering/prd/RESEND_API_KEY_LES"
+      }
+    }
+  ]
+}
