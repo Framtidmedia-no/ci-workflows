@@ -16,9 +16,27 @@
   ],
   "mal": [
     {
+      "id": "somify-blog-cron-secret",
+      "doppler": "somify/prd/CRON_SECRET",
+      "paakoblet": false,
+      "mal": {
+        "type": "vault",
+        "ref": "fvzehzsivwdbidgpoimr",
+        "navn": "blog_cron_secret"
+      },
+      "verifiser": {
+        "type": "http",
+        "url": "https://fvzehzsivwdbidgpoimr.supabase.co/functions/v1/cron-helse",
+        "forvent": [
+          200
+        ],
+        "bearer_fra_vault": true
+      }
+    },
+    {
       "id": "widget-plattform-smtp-pass",
       "doppler": "widget-plattform/prd/RESEND_API_KEY",
-      "paakoblet": false,
+      "paakoblet": true,
       "mal": {
         "type": "auth",
         "ref": "sjdqjniilhgcorbbxzon",
@@ -33,7 +51,7 @@
     {
       "id": "vegsundno-smtp-pass",
       "doppler": "vegsundno/prd/RESEND_API_KEY",
-      "paakoblet": false,
+      "paakoblet": true,
       "mal": {
         "type": "auth",
         "ref": "tsyfoaxcoxposaiynvip",
@@ -48,7 +66,7 @@
     {
       "id": "vegsundbakken-eiendom-smtp-pass",
       "doppler": "vegsundbakken-eiendom/prd/RESEND_API_KEY",
-      "paakoblet": false,
+      "paakoblet": true,
       "mal": {
         "type": "auth",
         "ref": "ejifhvicjqpwzoupgskh",
@@ -63,7 +81,7 @@
     {
       "id": "somify-smtp-pass",
       "doppler": "somify/prd/RESEND_API_KEY",
-      "paakoblet": false,
+      "paakoblet": true,
       "mal": {
         "type": "auth",
         "ref": "fvzehzsivwdbidgpoimr",
@@ -78,7 +96,7 @@
     {
       "id": "publify-smtp-pass",
       "doppler": "publify/prd/RESEND_API_KEY",
-      "paakoblet": false,
+      "paakoblet": true,
       "mal": {
         "type": "auth",
         "ref": "wkrpyadbnoxzikjgftnz",
@@ -93,7 +111,7 @@
     {
       "id": "kampanjesystem-smtp-pass",
       "doppler": "kampanjesystem/prd/RESEND_API_KEY",
-      "paakoblet": false,
+      "paakoblet": true,
       "mal": {
         "type": "auth",
         "ref": "auaewalxnehxbjhsupbc",
@@ -108,7 +126,7 @@
     {
       "id": "mobile-drift-smtp-pass",
       "doppler": "mobile-drift/prd/RESEND_API_KEY",
-      "paakoblet": false,
+      "paakoblet": true,
       "mal": {
         "type": "auth",
         "ref": "vdnyvzcirhejutiqvjqu",
@@ -129,7 +147,7 @@
     {
       "id": "framtidmediatech-smtp-pass",
       "doppler": "framtidmediatech/prd/RESEND_API_KEY",
-      "paakoblet": false,
+      "paakoblet": true,
       "mal": {
         "type": "auth",
         "ref": "mrivzvrfygotuqjioilv",
@@ -144,7 +162,7 @@
     {
       "id": "framtidtech-studio-smtp-pass",
       "doppler": "framtidtech-studio/prd/RESEND_API_KEY",
-      "paakoblet": false,
+      "paakoblet": true,
       "mal": {
         "type": "auth",
         "ref": "magjvcpufhbhygcenhtb",
@@ -159,7 +177,7 @@
     {
       "id": "framtidmedia-no-smtp-pass",
       "doppler": "framtidmedia-no/prd/RESEND_API_KEY",
-      "paakoblet": false,
+      "paakoblet": true,
       "mal": {
         "type": "auth",
         "ref": "xrrrrpdajddshjarbslq",
@@ -174,7 +192,7 @@
     {
       "id": "framtidtech-innhold-smtp-pass",
       "doppler": "framtidtech-innhold/prd/RESEND_API_KEY",
-      "paakoblet": false,
+      "paakoblet": true,
       "mal": {
         "type": "auth",
         "ref": "qkmbbzuufcrcykgamoff",
