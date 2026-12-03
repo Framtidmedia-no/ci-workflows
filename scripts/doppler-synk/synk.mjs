@@ -18,6 +18,10 @@
 //        [--filter <id|ref>] [--utlost-av-endring] [--bare-id]
 // --bare-id (settes av skriv_auth i workflowen): filteret må være en mål-id i registeret, aldri en ref.
 // Env: DOPPLER_TOKEN, SUPABASE_BOT_TOKEN, SLACK_WEBHOOK_URL, KUMA_PUSH_URL.
+// Valgfritt (alle eller ingen): SUPABASE_OAUTH_CLIENT_ID, SUPABASE_OAUTH_CLIENT_SECRET, SUPABASE_OAUTH_REFRESH_TOKEN
+// og SYNK_ROTERING_DOPPLER_REF ('prosjekt/config/NAVN'). Da skrives Auth med et access token fra
+// OAuth-appen (scope bare Auth), hentet bare når et Auth-mål faktisk skal skrives. Roterer Supabase
+// refresh tokenet, lagres det nye i Doppler med DOPPLER_SKRIV_TOKEN før noe Auth skrives.
 // SUPABASE_BOT_TOKEN er instansens scopede org-token (ett per Supabase-organisasjon). Det får 403 på
 // GET /v1/projects, så refs hentes fra GET /v1/organizations/{slug}/projects for instansens organisasjon.
 import { readFile } from 'node:fs/promises'
@@ -29,6 +33,7 @@ import { validerRegister, INSTANSER, ORGANISASJONER } from './register.mjs'
 import { hentVerdi } from './doppler.mjs'
 import { vaultLik, vaultSkriv } from './vault.mjs'
 import { authSkriv } from './auth.mjs'
+import { hentOAuthToken, lagreIDoppler } from './oauth.mjs'
 import { verifiser } from './verifiser.mjs'
 import { varsle, varsleAvbrudd } from './varsle.mjs'
 
@@ -77,6 +82,11 @@ const feilTekst = (e) => (e instanceof Error ? e.message : 'ukjent feil')
 
 const malNavn = (m) => `${m.mal?.type}:${m.mal?.type === 'auth' ? m.mal?.felt : m.mal?.navn}`
 
+/** Sant når målet er med i kjøringen gitt filteret (id, eller ref når bareId ikke er satt). */
+function valgtAvFilter(m, { filter, bareId }) {
+  return !filter || m.id === filter || (bareId !== true && m.mal?.ref === filter)
+}
+
 /** Hvorfor et mål ikke skal skrives i denne kjøringen, eller null hvis det kan skrives. */
 function hindring(m, { modus, utlostAvEndring }) {
   if (m.paakoblet !== true) return 'ikke påkoblet'
@@ -102,7 +112,7 @@ export async function kjorSynk(fetchFn, reg, opts) {
   if (typeof tokens?.doppler !== 'string' || tokens.doppler === '' || typeof tokens?.supabase !== 'string' || tokens.supabase === '') {
     throw new Error('Doppler- og Supabase-token må være satt')
   }
-  const valgt = reg.mal.filter((m) => !filter || m.id === filter || (bareId !== true && m.mal?.ref === filter))
+  const valgt = reg.mal.filter((m) => valgtAvFilter(m, { filter, bareId }))
   // Vault først, så Auth (Auth-feil kan stenge innlogging, så den kjøres sist).
   const rekkefolge = [...valgt.filter((m) => m.mal?.type === 'vault'), ...valgt.filter((m) => m.mal?.type === 'auth')]
 
@@ -134,10 +144,10 @@ async function kjorMal(fetchFn, m, opts) {
     const ctx = { verdi, dopplerToken: tokens.doppler, supabaseToken: tokens.supabase }
     const grunn = hindring(m, opts)
     const ferdig = m.mal.type === 'vault' ? await kjorVault(fetchFn, m, verdi, ctx, grunn, tokens, (s) => (steg = s)) : await kjorAuth(fetchFn, m, verdi, ctx, grunn, tokens, (s) => (steg = s))
-    return { ...r, ...ferdig, detalj: vask(ferdig.detalj, [verdi, tokens.doppler, tokens.supabase]) }
+    return { ...r, ...ferdig, detalj: vask(ferdig.detalj, [verdi, tokens.doppler, tokens.supabase, tokens.auth]) }
   } catch (e) {
     // Ett mål som kaster stopper ikke de andre.
-    return { ...r, steg, status: 'FEIL', detalj: vask(feilTekst(e), [verdi, tokens.doppler, tokens.supabase]) }
+    return { ...r, steg, status: 'FEIL', detalj: vask(feilTekst(e), [verdi, tokens.doppler, tokens.supabase, tokens.auth]) }
   }
 }
 
@@ -175,13 +185,13 @@ async function kjorAuth(fetchFn, m, verdi, ctx, grunn, tokens, settSteg) {
     const v = await verifiser(fetchFn, { ...m, verifiser: { type: 'captcha' } }, ctx)
     if (!v.ok) return { steg: 'verifiser', status: 'FEIL', detalj: `${v.detalj}; ikke skrevet` }
     settSteg('skriv')
-    await authSkriv(fetchFn, tokens.supabase, ref, felt, verdi)
+    await authSkriv(fetchFn, tokens.auth ?? tokens.supabase, ref, felt, verdi)
     return { steg: 'skriv', status: 'skrev', detalj: `${v.detalj}, skrevet` }
   }
 
   if (skriv) {
     settSteg('skriv')
-    await authSkriv(fetchFn, tokens.supabase, ref, felt, verdi)
+    await authSkriv(fetchFn, tokens.auth ?? tokens.supabase, ref, felt, verdi)
   }
   settSteg('verifiser')
   const v = await verifiser(fetchFn, m, ctx)
@@ -246,7 +256,16 @@ export async function main(argv, deps = {}) {
     ut = (s) => console.log(s),
     feil = (s) => console.error(s),
   } = deps
-  const hemmelige = [env.DOPPLER_TOKEN, env.SUPABASE_BOT_TOKEN, env.SLACK_WEBHOOK_URL, env.KUMA_PUSH_URL]
+  const OAUTH_ENV = ['SUPABASE_OAUTH_CLIENT_ID', 'SUPABASE_OAUTH_CLIENT_SECRET', 'SUPABASE_OAUTH_REFRESH_TOKEN', 'SYNK_ROTERING_DOPPLER_REF']
+  const hemmelige = [
+    env.DOPPLER_TOKEN,
+    env.SUPABASE_BOT_TOKEN,
+    env.SLACK_WEBHOOK_URL,
+    env.KUMA_PUSH_URL,
+    env.SUPABASE_OAUTH_CLIENT_SECRET,
+    env.SUPABASE_OAUTH_REFRESH_TOKEN,
+    env.DOPPLER_SKRIV_TOKEN,
+  ]
   const skrivUt = (s) => ut(vask(s, hemmelige))
   const skrivFeil = (s) => feil(vask(s, hemmelige))
 
@@ -276,6 +295,12 @@ export async function main(argv, deps = {}) {
     skrivFeil('DOPPLER_TOKEN og SUPABASE_BOT_TOKEN må være satt')
     return 1
   }
+  const oauthSatt = OAUTH_ENV.filter((n) => typeof env[n] === 'string' && env[n] !== '')
+  if (oauthSatt.length > 0 && oauthSatt.length < OAUTH_ENV.length) {
+    skrivFeil('OAuth for Auth-skriving er halvveis satt opp: client id, client secret, refresh token og Doppler-ref må alle være satt, eller ingen')
+    return 1
+  }
+  const brukOAuth = oauthSatt.length === OAUTH_ENV.length
 
   // Ett vern for alle utgående kall: Doppler, Supabase, Resend, Cloudflare, Slack og Kuma.
   const vernet = medVern(fetchFn)
@@ -324,15 +349,42 @@ export async function main(argv, deps = {}) {
       skrivFeil('--bare-id krever et filter som er en mål-id i registeret')
       return 1
     }
-    steg = 'kjør mål'
-
-    const resultater = await kjorSynk(vernet, reg, {
+    const synkValg = {
       modus: args.modus,
       filter: args.filter,
       utlostAvEndring: args['utlost-av-endring'],
       bareId: args['bare-id'],
-      tokens: { doppler: env.DOPPLER_TOKEN, supabase: env.SUPABASE_BOT_TOKEN },
-    })
+    }
+    const tokens = { doppler: env.DOPPLER_TOKEN, supabase: env.SUPABASE_BOT_TOKEN }
+
+    // OAuth-tokenet fornyes bare når minst ett Auth-mål faktisk skal skrives (ikke nattlig verifisering).
+    const authSkalSkrives = reg.mal.some(
+      (m) => m.mal?.type === 'auth' && valgtAvFilter(m, synkValg) && hindring(m, synkValg) === null,
+    )
+    if (brukOAuth && authSkalSkrives) {
+      steg = 'hent OAuth-token'
+      const { accessToken, nyttRefreshToken } = await hentOAuthToken(vernet, {
+        clientId: env.SUPABASE_OAUTH_CLIENT_ID,
+        clientSecret: env.SUPABASE_OAUTH_CLIENT_SECRET,
+        refreshToken: env.SUPABASE_OAUTH_REFRESH_TOKEN,
+      })
+      hemmelige.push(accessToken)
+      if (nyttRefreshToken !== null) {
+        hemmelige.push(nyttRefreshToken)
+        // Det gamle refresh tokenet kan være brukt opp nå: det nye må lagres før noe annet skjer.
+        steg = 'lagre rotert refresh token'
+        if (!env.DOPPLER_SKRIV_TOKEN) throw new Error('Supabase roterte refresh token, men DOPPLER_SKRIV_TOKEN mangler; nytt samtykke kan trenges')
+        try {
+          await lagreIDoppler(vernet, env.DOPPLER_SKRIV_TOKEN, env.SYNK_ROTERING_DOPPLER_REF, nyttRefreshToken)
+        } catch (e) {
+          throw new Error(`Rotert refresh token ble ikke lagret i Doppler (${feilTekst(e)}); nytt samtykke kan trenges`)
+        }
+      }
+      tokens.auth = accessToken
+    }
+    steg = 'kjør mål'
+
+    const resultater = await kjorSynk(vernet, reg, { ...synkValg, tokens })
     if (args.filter && resultater.length === 0) {
       skrivFeil(`Filteret «${args.filter}» traff ingen mål`)
       return 1
