@@ -1615,7 +1615,16 @@ test('doppler-synk-framtid.yml: felles kø, skriv_auth og ci-ref videresendes', 
 
 // GitHub: miljø-secrets i en gjenbrukbar workflow blir tom streng uten feil hvis kalleren ikke sender dem
 // (med navn eller inherit). Kalleren sender de fire med navn; verdien hentes fra miljøet i den kalte jobben.
-const SYNK_SECRETS = ['DOPPLER_TOKEN', 'SUPABASE_BOT_TOKEN', 'SLACK_WEBHOOK_URL', 'KUMA_PUSH_URL']
+const SYNK_SECRETS = [
+  'DOPPLER_TOKEN',
+  'SUPABASE_BOT_TOKEN',
+  'SLACK_WEBHOOK_URL',
+  'KUMA_PUSH_URL',
+  'SUPABASE_OAUTH_CLIENT_ID',
+  'SUPABASE_OAUTH_CLIENT_SECRET',
+  'SUPABASE_OAUTH_REFRESH_TOKEN',
+  'DOPPLER_SKRIV_TOKEN',
+]
 
 test('doppler-synk-framtid.yml sender miljø-secretene med navn, aldri inherit', () => {
   const wf = lesWf('doppler-synk-framtid.yml')
@@ -1631,7 +1640,7 @@ test('doppler-synk.yml krever token-secretene og bruker secrets bare i env:', ()
   for (const n of ['DOPPLER_TOKEN', 'SUPABASE_BOT_TOKEN']) {
     assert.match(wf, new RegExp(`\\n {6}${n}:\\n {8}required: true\\n`), n)
   }
-  for (const n of ['SLACK_WEBHOOK_URL', 'KUMA_PUSH_URL']) {
+  for (const n of ['SLACK_WEBHOOK_URL', 'KUMA_PUSH_URL', 'SUPABASE_OAUTH_CLIENT_ID', 'SUPABASE_OAUTH_CLIENT_SECRET', 'SUPABASE_OAUTH_REFRESH_TOKEN', 'DOPPLER_SKRIV_TOKEN']) {
     assert.match(wf, new RegExp(`\\n {6}${n}:\\n {8}required: false\\n`), n)
   }
   assert.match(wf, /environment: \$\{\{ inputs\.environment \}\}/)
@@ -1830,4 +1839,180 @@ test('kjorSynk sender Supabase-tokenet videre til opprydding i auth-epost', asyn
   const rk = ryddKall(f)
   assert.equal(rk.length, 1)
   assert.equal(rk[0].init.headers.Authorization, `Bearer ${S_SB_TOKEN}`)
+})
+
+// ---------- OAuth for Auth-skriving (FRA-2250) ----------
+
+import { hentOAuthToken, lagreIDoppler } from '../scripts/doppler-synk/oauth.mjs'
+
+const O_ID = 'FALSK-OAUTH-CLIENT-ID-77'
+const O_SECRET = 'FALSK-OAUTH-CLIENT-SECRET-88'
+const O_REFRESH = 'FALSK-OAUTH-REFRESH-GAMMEL-99'
+const O_REFRESH_NY = 'FALSK-OAUTH-REFRESH-NY-11'
+const O_ACCESS = 'FALSK-OAUTH-ACCESS-22'
+const O_SKRIV = 'FALSK-DOPPLER-SKRIV-33'
+const O_HEMMELIGE = [O_SECRET, O_REFRESH, O_REFRESH_NY, O_ACCESS, O_SKRIV]
+const O_REF = 'doppler-synk-framtid/prd/SUPABASE_OAUTH_REFRESH_TOKEN'
+const O_ENV = {
+  SUPABASE_OAUTH_CLIENT_ID: O_ID,
+  SUPABASE_OAUTH_CLIENT_SECRET: O_SECRET,
+  SUPABASE_OAUTH_REFRESH_TOKEN: O_REFRESH,
+  SUPABASE_OAUTH_REFRESH_DOPPLER: O_REF,
+  DOPPLER_SKRIV_TOKEN: O_SKRIV,
+}
+
+function utenOAuthLekkasje(tekst) {
+  for (const h of O_HEMMELIGE) assert.ok(!String(tekst).includes(h), `lekker ${h}`)
+}
+
+/** synkVerden med OAuth-token-endepunkt og Doppler-skriving i tillegg. */
+function oauthVerden({ tokenStatus = 200, roter = false, dopplerSkrivStatus = 200, ...rest } = {}) {
+  const w = synkVerden(rest)
+  const indre = w.fn
+  w.fn = async (url, init = {}) => {
+    if (erUrl(url, 'api.supabase.com', '/v1/oauth/token')) {
+      w.kall.push({ hva: 'oauth', url, init })
+      if (tokenStatus !== 200) return { ok: false, status: tokenStatus, json: async () => ({ message: O_REFRESH }) }
+      return { ok: true, status: 200, json: async () => ({ access_token: O_ACCESS, refresh_token: roter ? O_REFRESH_NY : O_REFRESH, expires_in: 86400 }) }
+    }
+    if (erUrl(url, 'api.doppler.com', '/v3/configs/config/secrets') && init.method === 'POST') {
+      w.kall.push({ hva: 'dopplerSkriv', url, init })
+      return { ok: dopplerSkrivStatus < 300, status: dopplerSkrivStatus, json: async () => ({}) }
+    }
+    return indre(url, init)
+  }
+  return w
+}
+
+test('hentOAuthToken sender Basic auth og refresh token i body, og melder rotasjon', async () => {
+  const w = oauthVerden({ roter: true })
+  const r = await hentOAuthToken(w.fn, { clientId: O_ID, clientSecret: O_SECRET, refreshToken: O_REFRESH })
+  assert.deepEqual(r, { accessToken: O_ACCESS, nyttRefreshToken: O_REFRESH_NY })
+  const k = w.kall[0]
+  assert.equal(k.init.method, 'POST')
+  assert.equal(k.init.headers.Authorization, `Basic ${Buffer.from(`${O_ID}:${O_SECRET}`).toString('base64')}`)
+  const body = new URLSearchParams(k.init.body)
+  assert.equal(body.get('grant_type'), 'refresh_token')
+  assert.equal(body.get('refresh_token'), O_REFRESH)
+  utenOAuthLekkasje(k.url)
+})
+
+test('hentOAuthToken: samme refresh token gir nyttRefreshToken null', async () => {
+  const w = oauthVerden({ roter: false })
+  const r = await hentOAuthToken(w.fn, { clientId: O_ID, clientSecret: O_SECRET, refreshToken: O_REFRESH })
+  assert.equal(r.nyttRefreshToken, null)
+})
+
+test('hentOAuthToken kaster uten svartekst eller hemmeligheter ved feil, og uten kall når noe mangler', async () => {
+  const w = oauthVerden({ tokenStatus: 401 })
+  await assert.rejects(hentOAuthToken(w.fn, { clientId: O_ID, clientSecret: O_SECRET, refreshToken: O_REFRESH }), (e) => {
+    assert.match(e.message, /401/)
+    utenOAuthLekkasje(e.message)
+    return true
+  })
+  const w2 = oauthVerden()
+  await assert.rejects(hentOAuthToken(w2.fn, { clientId: O_ID, clientSecret: '', refreshToken: O_REFRESH }), /client_secret mangler/)
+  assert.equal(w2.kall.length, 0)
+  const kaster = async () => {
+    throw new Error(`nett nede ${O_SECRET}`)
+  }
+  await assert.rejects(hentOAuthToken(kaster, { clientId: O_ID, clientSecret: O_SECRET, refreshToken: O_REFRESH }), (e) => {
+    utenOAuthLekkasje(e.message)
+    return true
+  })
+})
+
+test('lagreIDoppler sender verdien bare i body, til riktig prosjekt og config', async () => {
+  const w = oauthVerden()
+  await lagreIDoppler(w.fn, O_SKRIV, O_REF, O_REFRESH_NY)
+  const k = w.kall[0]
+  assert.equal(k.hva, 'dopplerSkriv')
+  assert.equal(k.init.headers.Authorization, `Bearer ${O_SKRIV}`)
+  assert.deepEqual(JSON.parse(k.init.body), { project: 'doppler-synk-framtid', config: 'prd', secrets: { SUPABASE_OAUTH_REFRESH_TOKEN: O_REFRESH_NY } })
+  utenOAuthLekkasje(k.url)
+  const w2 = oauthVerden({ dopplerSkrivStatus: 403 })
+  await assert.rejects(lagreIDoppler(w2.fn, O_SKRIV, O_REF, O_REFRESH_NY), (e) => {
+    assert.match(e.message, /403/)
+    utenOAuthLekkasje(e.message)
+    return true
+  })
+})
+
+test('kjorSynk bruker tokens.auth til Auth-skriving og bot-token til Vault', async () => {
+  const w = oauthVerden({ vault: { a: 'ulik' } })
+  const reg = register([vaultMal('a'), authSmtpMal()])
+  await kjorSynk(w.fn, reg, synkOpts({ utlostAvEndring: true, tokens: { ...S_TOKENS, auth: O_ACCESS } }))
+  const auth = w.kall.find((k) => k.hva.startsWith('authSkriv'))
+  assert.equal(auth.init.headers.Authorization, `Bearer ${O_ACCESS}`)
+  const vault = w.kall.find((k) => k.hva.startsWith('vaultSkriv'))
+  assert.equal(vault.init.headers.Authorization, `Bearer ${S_SB_TOKEN}`)
+})
+
+test('main med OAuth: henter access token før Auth-skriving og bruker det', async () => {
+  const w = oauthVerden()
+  const r = await kjorMain(w, ['--register', 'reg.json', '--modus', 'synk', '--utlost-av-endring'], { register: register([authCaptchaMal()]), env: O_ENV })
+  assert.equal(r.kode, 0, r.ut + r.feil)
+  const hva = w.hva()
+  assert.ok(hva.indexOf('oauth') >= 0 && hva.indexOf('oauth') < hva.indexOf('authSkriv:security_captcha_secret'), hva.join(','))
+  assert.equal(w.kall.find((k) => k.hva === 'authSkriv:security_captcha_secret').init.headers.Authorization, `Bearer ${O_ACCESS}`)
+  assert.ok(!hva.includes('dopplerSkriv'), 'ingen rotasjon, ingen Doppler-skriving')
+  utenOAuthLekkasje(r.ut + r.feil)
+})
+
+test('main med OAuth: rotert refresh token lagres i Doppler før Auth skrives', async () => {
+  const w = oauthVerden({ roter: true })
+  const r = await kjorMain(w, ['--register', 'reg.json', '--modus', 'synk', '--utlost-av-endring'], { register: register([authCaptchaMal()]), env: O_ENV })
+  assert.equal(r.kode, 0, r.ut + r.feil)
+  const hva = w.hva()
+  assert.ok(hva.indexOf('dopplerSkriv') > hva.indexOf('oauth') && hva.indexOf('dopplerSkriv') < hva.indexOf('authSkriv:security_captcha_secret'), hva.join(','))
+  utenOAuthLekkasje(r.ut + r.feil)
+  for (const k of w.kall.filter((k) => k.hva === 'slack')) utenOAuthLekkasje(k.init.body)
+})
+
+test('main med OAuth: rotasjon uten skrivetoken eller med feilet lagring stopper før Auth-skriving', async () => {
+  for (const [env, opts] of [[{ ...O_ENV, DOPPLER_SKRIV_TOKEN: '' }, {}], [O_ENV, { dopplerSkrivStatus: 500 }]]) {
+    const w = oauthVerden({ roter: true, ...opts })
+    const r = await kjorMain(w, ['--register', 'reg.json', '--modus', 'synk', '--utlost-av-endring'], { register: register([authCaptchaMal()]), env })
+    assert.equal(r.kode, 1)
+    assert.ok(!w.hva().some((h) => h.startsWith('authSkriv')), w.hva().join(','))
+    assert.match(r.feil, /refresh token/i)
+    utenOAuthLekkasje(r.ut + r.feil)
+    for (const k of w.kall.filter((k) => k.hva === 'slack')) utenOAuthLekkasje(k.init.body)
+  }
+})
+
+test('main med OAuth: ingen tokenfornying når ingen Auth-mål skal skrives', async () => {
+  const w = oauthVerden({ vault: { a: 'ulik' } })
+  // Nattlig (ikke utløst av endring): Auth verifiseres bare.
+  const r = await kjorMain(w, ['--register', 'reg.json', '--modus', 'synk'], { register: register([vaultMal('a'), authCaptchaMal()]), env: O_ENV })
+  assert.equal(r.kode, 0, r.ut + r.feil)
+  assert.ok(!w.hva().includes('oauth'))
+  // Filter som bare treffer Vault: heller ingen fornying.
+  const w2 = oauthVerden({ vault: { a: 'ulik' } })
+  await kjorMain(w2, ['--register', 'reg.json', '--modus', 'synk', '--utlost-av-endring', '--filter', 'a'], { register: register([vaultMal('a'), authCaptchaMal()]), env: O_ENV })
+  assert.ok(!w2.hva().includes('oauth'))
+})
+
+test('main med OAuth: OAuth-feil gir exit 1 og avbruddsvarsel uten lekkasje, og halv OAuth-konfig avvises uten kall', async () => {
+  const w = oauthVerden({ tokenStatus: 400 })
+  const r = await kjorMain(w, ['--register', 'reg.json', '--modus', 'synk', '--utlost-av-endring'], { register: register([authCaptchaMal()]), env: O_ENV })
+  assert.equal(r.kode, 1)
+  assert.ok(!w.hva().some((h) => h.startsWith('authSkriv')))
+  utenOAuthLekkasje(r.ut + r.feil)
+  const w2 = oauthVerden()
+  const r2 = await kjorMain(w2, ['--register', 'reg.json', '--modus', 'synk', '--utlost-av-endring'], {
+    register: register([authCaptchaMal()]),
+    env: { ...O_ENV, SUPABASE_OAUTH_REFRESH_TOKEN: '' },
+  })
+  assert.equal(r2.kode, 1)
+  assert.equal(w2.kall.length, 0)
+  assert.match(r2.feil, /OAuth/)
+})
+
+test('main uten OAuth-env: Auth skrives med bot-token som før', async () => {
+  const w = oauthVerden()
+  const r = await kjorMain(w, ['--register', 'reg.json', '--modus', 'synk', '--utlost-av-endring'], { register: register([authCaptchaMal()]) })
+  assert.equal(r.kode, 0, r.ut + r.feil)
+  assert.ok(!w.hva().includes('oauth'))
+  assert.equal(w.kall.find((k) => k.hva === 'authSkriv:security_captcha_secret').init.headers.Authorization, `Bearer ${S_SB_TOKEN}`)
 })

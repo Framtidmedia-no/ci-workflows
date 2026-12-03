@@ -47,6 +47,10 @@ on:
         description: Manuell første Auth-skriving for ett mål (krever filter og modus synk)
         type: boolean
         default: false
+      oauth-refresh-doppler:
+        description: Doppler-ref (prosjekt/config/NAVN) der et rotert OAuth refresh token lagres. Tom = ingen OAuth.
+        type: string
+        default: ''
       environment:
         description: Navnet på GitHub-environmentet som holder secrets (hver instans har sitt eget)
         type: string
@@ -63,6 +67,17 @@ on:
       SLACK_WEBHOOK_URL:
         required: false
       KUMA_PUSH_URL:
+        required: false
+      # OAuth for Auth-skriving (FRA-2250): access token fra en Supabase-OAuth-app med bare Auth-scope.
+      # Alle fire (tre secrets + oauth-refresh-doppler) eller ingen; uten dem skrives Auth med SUPABASE_BOT_TOKEN.
+      SUPABASE_OAUTH_CLIENT_ID:
+        required: false
+      SUPABASE_OAUTH_CLIENT_SECRET:
+        required: false
+      SUPABASE_OAUTH_REFRESH_TOKEN:
+        required: false
+      # Doppler-token med skrivetilgang bare til configen som holder refresh tokenet (roteres av Supabase).
+      DOPPLER_SKRIV_TOKEN:
         required: false
 
 permissions: {}
@@ -105,6 +120,11 @@ jobs:
           SUPABASE_BOT_TOKEN: ${{ secrets.SUPABASE_BOT_TOKEN }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           KUMA_PUSH_URL: ${{ secrets.KUMA_PUSH_URL }}
+          SUPABASE_OAUTH_CLIENT_ID: ${{ secrets.SUPABASE_OAUTH_CLIENT_ID }}
+          SUPABASE_OAUTH_CLIENT_SECRET: ${{ secrets.SUPABASE_OAUTH_CLIENT_SECRET }}
+          SUPABASE_OAUTH_REFRESH_TOKEN: ${{ secrets.SUPABASE_OAUTH_REFRESH_TOKEN }}
+          SUPABASE_OAUTH_REFRESH_DOPPLER: ${{ inputs.oauth-refresh-doppler }}
+          DOPPLER_SKRIV_TOKEN: ${{ secrets.DOPPLER_SKRIV_TOKEN }}
           REGISTER: ${{ inputs.register }}
           MODUS: ${{ inputs.modus }}
           FILTER: ${{ inputs.filter }}
