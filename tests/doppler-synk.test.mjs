@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 
 import { parseDopplerRef, validerRegister } from '../scripts/doppler-synk/register.mjs'
 import { hentVerdi, prefiks } from '../scripts/doppler-synk/doppler.mjs'
-import { byggSkriveSql, vaultLik, vaultSkriv } from '../scripts/doppler-synk/vault.mjs'
+import { vaultLik, vaultSkriv } from '../scripts/doppler-synk/vault.mjs'
 
 // ---------- register og validering ----------
 
@@ -181,15 +181,15 @@ const VAULT_REF = 'abcdefghijklmnopqrst'
 const FALSK_VAULT_VERDI = 'FALSK-VAULT-HEMMELIGHET-987'
 const QUERY_URL = `https://api.supabase.com/v1/projects/${VAULT_REF}/database/query`
 
-/** Fake fetch som logger kall og svarer med `svar(sql, nr)` → { status, rader }. */
+/** Fake fetch som logger kall og svarer med `svar(sql, nr)` → { status, rader }. Feilsvar ekkoer hele forespørselen. */
 function vaultFetch(svar) {
   const kall = []
   const fn = async (url, init) => {
     const body = init?.body ?? ''
-    const sql = JSON.parse(body).query
-    kall.push({ url, init, body, sql })
+    const { query: sql, parameters } = JSON.parse(body)
+    kall.push({ url, init, body, sql, parameters })
     const { status = 201, rader = [] } = svar(sql, kall.length)
-    const tekst = status >= 400 ? `ERROR: syntax error i ${sql}` : JSON.stringify(rader)
+    const tekst = status >= 400 ? `ERROR: syntax error i ${body}` : JSON.stringify(rader)
     return {
       ok: status >= 200 && status < 300,
       status,
@@ -260,7 +260,7 @@ test('vaultLik kaster uten svartekst ved feilstatus og ugyldig JSON', async () =
 })
 
 test('vaultSkriv kaster uten verdi i meldingen', async () => {
-  // Første kall (finnes navnet?) svarer ok, skrivingen svarer 400 med spørringen ekkoet tilbake.
+  // Første kall (finnes navnet?) svarer ok, skrivingen svarer 400 og ekkoer hele forespørselen.
   const { fn, kall } = vaultFetch((_sql, nr) => (nr === 1 ? { rader: [{ id: '00000000-0000-0000-0000-000000000001' }] } : { status: 400 }))
   await assert.rejects(
     () => vaultSkriv(fn, TOKEN, VAULT_REF, 'webhook_secret', FALSK_VAULT_VERDI),
@@ -275,7 +275,7 @@ test('vaultSkriv kaster uten verdi i meldingen', async () => {
     },
   )
   // Verdien ble faktisk sendt i skrivekallet, så testen beviser at ekkoet ble holdt ute.
-  assert.ok(kall[1].sql.includes(FALSK_VAULT_VERDI))
+  assert.ok(kall[1].body.includes(FALSK_VAULT_VERDI))
 })
 
 test('vaultSkriv avviser tom verdi', async () => {
@@ -285,40 +285,47 @@ test('vaultSkriv avviser tom verdi', async () => {
   assert.equal(kall.length, 0)
 })
 
-test('vaultSkriv avviser verdi som inneholder taggen', async () => {
-  // Taggen er tilfeldig per kall, så sperren testes via hjelperen med fast tag.
-  const tag = '$vs0123456789ab$'
-  assert.throws(() => byggSkriveSql('webhook_secret', `før${tag}etter`, false, tag), (e) => {
-    assert.ok(!e.message.includes('før'))
-    assert.ok(e.message.includes('webhook_secret'))
-    return true
-  })
-  // Selve vaultSkriv bruker ny tag per kall.
-  const { fn, kall } = vaultFetch((_sql, nr) => (nr === 1 ? { rader: [] } : { rader: [] }))
-  await vaultSkriv(fn, TOKEN, VAULT_REF, 'a', 'v1')
-  await vaultSkriv(fn, TOKEN, VAULT_REF, 'a', 'v2')
-  const tagger = kall.filter((k) => k.sql.includes('create_secret')).map((k) => k.sql.match(/\$vs[0-9a-f]{12}\$/)?.[0])
-  assert.equal(tagger.length, 2)
-  assert.ok(tagger.every(Boolean))
-  assert.notEqual(tagger[0], tagger[1])
+test('vaultSkriv sender verdien som parameter, aldri i SQL-teksten', async () => {
+  // Verdi som ville brutt ut av både enkel- og dollar-quoting hvis den ble interpolert.
+  const farlig = "x'); drop table y; -- $vs0123456789ab"
+  const { fn, kall } = vaultFetch(() => ({ rader: [] }))
+  await vaultSkriv(fn, TOKEN, VAULT_REF, 'webhook_secret', farlig)
+  assert.equal(kall.length, 2)
+  for (const k of kall) assert.ok(!k.sql.includes(farlig))
+  assert.equal(kall[0].parameters, undefined)
+  assert.deepEqual(kall[1].parameters, [farlig])
+  assert.ok(kall[1].sql.includes('$1::text'))
 })
 
 test('vaultSkriv bruker create_secret når mangler', async () => {
   const { fn, kall } = vaultFetch((_sql, nr) => (nr === 1 ? { rader: [] } : { rader: [{ create_secret: 'uuid' }] }))
   await vaultSkriv(fn, TOKEN, VAULT_REF, 'webhook_secret', FALSK_VAULT_VERDI)
   assert.equal(kall.length, 2)
-  assert.ok(!kall[0].sql.includes(FALSK_VAULT_VERDI))
-  assert.ok(kall[1].sql.includes('vault.create_secret('))
+  assert.ok(!kall[0].body.includes(FALSK_VAULT_VERDI))
+  assert.ok(kall[1].sql.includes('vault.create_secret($1::text'))
   assert.ok(!kall[1].sql.includes('update_secret'))
-  assert.match(kall[1].sql, /\$vs[0-9a-f]{12}\$FALSK-VAULT-HEMMELIGHET-987\$vs[0-9a-f]{12}\$/)
   assert.ok(kall[1].sql.includes("'webhook_secret'"))
+  assert.deepEqual(kall[1].parameters, [FALSK_VAULT_VERDI])
 })
 
 test('vaultSkriv bruker update_secret når navnet finnes', async () => {
-  const { fn, kall } = vaultFetch((_sql, nr) => (nr === 1 ? { rader: [{ id: '00000000-0000-0000-0000-000000000001' }] } : { rader: [] }))
+  const { fn, kall } = vaultFetch((_sql, nr) => (nr === 1 ? { rader: [{ id: '00000000-0000-0000-0000-000000000001' }] } : { rader: [{ update_secret: '' }] }))
   await vaultSkriv(fn, TOKEN, VAULT_REF, 'webhook_secret', FALSK_VAULT_VERDI)
   assert.equal(kall.length, 2)
-  assert.ok(kall[1].sql.includes('vault.update_secret('))
+  assert.ok(kall[1].sql.includes('vault.update_secret(id, $1::text)'))
   assert.ok(!kall[1].sql.includes('create_secret'))
   assert.ok(kall[1].sql.includes("name = 'webhook_secret'"))
+  assert.deepEqual(kall[1].parameters, [FALSK_VAULT_VERDI])
+})
+
+test('vaultSkriv kaster når update ikke treffer noen rad', async () => {
+  // Navnet fantes ved oppslaget, men update-spørringen svarer med tom liste (slettet imellom).
+  const { fn } = vaultFetch((_sql, nr) => (nr === 1 ? { rader: [{ id: '00000000-0000-0000-0000-000000000001' }] } : { rader: [] }))
+  await assert.rejects(
+    () => vaultSkriv(fn, TOKEN, VAULT_REF, 'webhook_secret', FALSK_VAULT_VERDI),
+    (e) => {
+      assert.equal(e.message, `Vault-oppdatering traff ikke webhook_secret i ${VAULT_REF}`)
+      return true
+    },
+  )
 })
