@@ -22,6 +22,10 @@
 // og SYNK_ROTERING_DOPPLER_REF ('prosjekt/config/NAVN'). Da skrives Auth med et access token fra
 // OAuth-appen (scope bare Auth), hentet bare når et Auth-mål faktisk skal skrives. Roterer Supabase
 // refresh tokenet, lagres det nye i Doppler med DOPPLER_SKRIV_TOKEN før noe Auth skrives.
+// Hashlager (SYNK_HASH_DOPPLER_REF + DOPPLER_SKRIV_TOKEN): sha256 av sist skrevne verdi per Auth-mål.
+// --endringssjekk (hvert 15. min): bare Auth-mål med endret hash kjøres; ingen endring = ingen refresh,
+// ingen skriving, ingen e-post og ingen Kuma. Webhook-kjøringer (--utlost-av-endring uten --bare-id) hopper
+// også over Auth-mål med uendret hash. Etter skrevet og verifisert Auth-mål lagres den nye hashen.
 // SUPABASE_BOT_TOKEN er instansens scopede org-token (ett per Supabase-organisasjon). Det får 403 på
 // GET /v1/projects, så refs hentes fra GET /v1/organizations/{slug}/projects for instansens organisasjon.
 import { readFile } from 'node:fs/promises'
@@ -34,6 +38,7 @@ import { hentVerdi } from './doppler.mjs'
 import { vaultLik, vaultSkriv } from './vault.mjs'
 import { authSkriv } from './auth.mjs'
 import { hentOAuthToken, lagreIDoppler } from './oauth.mjs'
+import { lesHashlager, lagreHasher, verdiHash } from './hashlager.mjs'
 import { verifiser } from './verifiser.mjs'
 import { varsle, varsleAvbrudd } from './varsle.mjs'
 
@@ -144,7 +149,10 @@ async function kjorMal(fetchFn, m, opts) {
     const ctx = { verdi, dopplerToken: tokens.doppler, supabaseToken: tokens.supabase }
     const grunn = hindring(m, opts)
     const ferdig = m.mal.type === 'vault' ? await kjorVault(fetchFn, m, verdi, ctx, grunn, tokens, (s) => (steg = s)) : await kjorAuth(fetchFn, m, verdi, ctx, grunn, tokens, (s) => (steg = s))
-    return { ...r, ...ferdig, detalj: vask(ferdig.detalj, [verdi, tokens.doppler, tokens.supabase, tokens.auth]) }
+    const ut = { ...r, ...ferdig, detalj: vask(ferdig.detalj, [verdi, tokens.doppler, tokens.supabase, tokens.auth]) }
+    // Hashen (aldri verdien) av det som faktisk ble skrevet, for hashlageret. Skrives ikke ut.
+    if (m.mal.type === 'auth' && ut.status === 'skrev') ut.verdiHash = verdiHash(verdi)
+    return ut
   } catch (e) {
     // Ett mål som kaster stopper ikke de andre.
     return { ...r, steg, status: 'FEIL', detalj: vask(feilTekst(e), [verdi, tokens.doppler, tokens.supabase, tokens.auth]) }
@@ -279,6 +287,7 @@ export async function main(argv, deps = {}) {
         filter: { type: 'string' },
         'utlost-av-endring': { type: 'boolean', default: false },
         'bare-id': { type: 'boolean', default: false },
+        endringssjekk: { type: 'boolean', default: false },
       },
       strict: true,
       allowPositionals: false,
@@ -301,6 +310,11 @@ export async function main(argv, deps = {}) {
     return 1
   }
   const brukOAuth = oauthSatt.length === OAUTH_ENV.length
+  const hashRef = env.SYNK_HASH_DOPPLER_REF && env.DOPPLER_SKRIV_TOKEN ? env.SYNK_HASH_DOPPLER_REF : null
+  if (args.endringssjekk && hashRef === null) {
+    skrivFeil('--endringssjekk krever hashlager: SYNK_HASH_DOPPLER_REF og DOPPLER_SKRIV_TOKEN')
+    return 1
+  }
 
   // Ett vern for alle utgående kall: Doppler, Supabase, Resend, Cloudflare, Slack og Kuma.
   const vernet = medVern(fetchFn)
@@ -352,13 +366,42 @@ export async function main(argv, deps = {}) {
     const synkValg = {
       modus: args.modus,
       filter: args.filter,
-      utlostAvEndring: args['utlost-av-endring'],
+      utlostAvEndring: args['utlost-av-endring'] || args.endringssjekk,
       bareId: args['bare-id'],
     }
     const tokens = { doppler: env.DOPPLER_TOKEN, supabase: env.SUPABASE_BOT_TOKEN }
+    const filterTraff = reg.mal.some((m) => valgtAvFilter(m, synkValg))
+
+    // Hashporten: Auth skrives bare når Doppler-verdien er endret siden sist skrevne (ikke ved manuell skriv_auth).
+    let kjorReg = reg
+    const hashPort = hashRef !== null && args.modus === 'synk' && (args.endringssjekk || (args['utlost-av-endring'] && !args['bare-id']))
+    if (hashPort) {
+      steg = 'les hashlager'
+      const lager = await lesHashlager(vernet, env.DOPPLER_SKRIV_TOKEN, hashRef)
+      steg = 'sammenlign hasher'
+      const uendret = new Set()
+      for (const m of reg.mal) {
+        if (m.mal?.type !== 'auth' || m.paakoblet !== true || !valgtAvFilter(m, synkValg)) continue
+        let v
+        try {
+          v = await hentVerdi(vernet, env.DOPPLER_TOKEN, m.doppler)
+        } catch {
+          continue // målet kjøres og får FEIL i hent-steget
+        }
+        hemmelige.push(v)
+        if (lager[m.id] === verdiHash(v)) uendret.add(m.id)
+      }
+      kjorReg = {
+        ...reg,
+        mal: reg.mal.filter(
+          (m) => !uendret.has(m.id) && (!args.endringssjekk || (m.mal?.type === 'auth' && m.paakoblet === true)),
+        ),
+      }
+      for (const id of uendret) skrivUt(`uendret ${id}: lik sist skrevne hash, ikke skrevet`)
+    }
 
     // OAuth-tokenet fornyes bare når minst ett Auth-mål faktisk skal skrives (ikke nattlig verifisering).
-    const authSkalSkrives = reg.mal.some(
+    const authSkalSkrives = kjorReg.mal.some(
       (m) => m.mal?.type === 'auth' && valgtAvFilter(m, synkValg) && hindring(m, synkValg) === null,
     )
     if (brukOAuth && authSkalSkrives) {
@@ -384,21 +427,39 @@ export async function main(argv, deps = {}) {
     }
     steg = 'kjør mål'
 
-    const resultater = await kjorSynk(vernet, reg, { ...synkValg, tokens })
-    if (args.filter && resultater.length === 0) {
+    const resultater = await kjorSynk(vernet, kjorReg, { ...synkValg, tokens })
+    if (args.filter && !filterTraff) {
       skrivFeil(`Filteret «${args.filter}» traff ingen mål`)
       return 1
     }
 
+    if (args.endringssjekk && resultater.length === 0) {
+      skrivUt(`Doppler-synk ${reg.instans} (endringssjekk): ingen endring`)
+      return 0
+    }
+
     for (const r of resultater) skrivUt(formaterLinje(r))
     const antallFeil = resultater.filter((r) => r.status === 'FEIL').length
-    skrivUt(`Doppler-synk ${reg.instans} (${args.modus}): ${resultater.length} mål, ${antallFeil} FEIL`)
+    skrivUt(`Doppler-synk ${reg.instans} (${args.endringssjekk ? 'endringssjekk' : args.modus}): ${resultater.length} mål, ${antallFeil} FEIL`)
 
-    // En filtrert kjøring dekker ikke hele registeret, så den får ikke melde Kuma «up».
-    const kumaPushUrl = args.filter && antallFeil === 0 ? undefined : env.KUMA_PUSH_URL
-    let varslingFeilet = false
+    // Hash for hvert Auth-mål som ble skrevet og verifisert, så neste endringssjekk ikke skriver på nytt.
+    let hashFeilet = false
+    const nyeHasher = Object.fromEntries(resultater.filter((r) => typeof r.verdiHash === 'string').map((r) => [r.id, r.verdiHash]))
+    if (hashRef !== null && Object.keys(nyeHasher).length > 0) {
+      try {
+        await lagreHasher(vernet, env.DOPPLER_SKRIV_TOKEN, hashRef, nyeHasher)
+        skrivUt(`hashlager oppdatert for ${Object.keys(nyeHasher).length} mål`)
+      } catch (e) {
+        skrivFeil(`Hashlageret ble ikke oppdatert: ${feilTekst(e)}`)
+        hashFeilet = true
+      }
+    }
+
+    // En filtrert kjøring eller en endringssjekk dekker ikke hele registeret, så den får ikke melde Kuma «up».
+    const kumaPushUrl = args.endringssjekk || (args.filter && antallFeil === 0) ? undefined : env.KUMA_PUSH_URL
+    let varslingFeilet = hashFeilet
     // Uten Kuma-URL kan en ufiltrert kjøring aldri bevise at den har kjørt: det er en feil.
-    if (!env.KUMA_PUSH_URL) {
+    if (!env.KUMA_PUSH_URL && !args.endringssjekk) {
       skrivFeil('KUMA_PUSH_URL mangler: Kuma ble ikke varslet')
       if (!args.filter) varslingFeilet = true
     }

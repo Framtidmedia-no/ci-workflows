@@ -47,6 +47,14 @@ on:
         description: Manuell første Auth-skriving for ett mål (krever filter og modus synk)
         type: boolean
         default: false
+      endringssjekk:
+        description: Kjør bare Auth-mål der Doppler-verdien har ny hash siden sist skrevne (krever hash-doppler)
+        type: boolean
+        default: false
+      hash-doppler:
+        description: Doppler-ref (prosjekt/config/NAVN) for hashlageret med sha256 av sist skrevne Auth-verdier. Tom = ingen hashport.
+        type: string
+        default: ''
       oauth-refresh-doppler:
         description: Doppler-ref (prosjekt/config/NAVN) der et rotert OAuth refresh token lagres. Tom = ingen OAuth.
         type: string
@@ -85,6 +93,7 @@ permissions: {}
 jobs:
   synk:
     name: Doppler-synk
+    # GitHub-hostet med vilje: ci-workflows er offentlig (gratis minutter), og egne runnere er stengt for offentlige repoer.
     runs-on: ubuntu-latest
     # Motoren har eget totalbudsjett på 15 min for å starte nye mål; resten er margin for siste mål og varsling.
     timeout-minutes: 25
@@ -124,6 +133,8 @@ jobs:
           SUPABASE_OAUTH_CLIENT_SECRET: ${{ secrets.SUPABASE_OAUTH_CLIENT_SECRET }}
           SUPABASE_OAUTH_REFRESH_TOKEN: ${{ secrets.SUPABASE_OAUTH_REFRESH_TOKEN }}
           SYNK_ROTERING_DOPPLER_REF: ${{ inputs.oauth-refresh-doppler }}
+          SYNK_HASH_DOPPLER_REF: ${{ inputs.hash-doppler }}
+          ENDRINGSSJEKK: ${{ inputs.endringssjekk }}
           DOPPLER_SKRIV_TOKEN: ${{ secrets.DOPPLER_SKRIV_TOKEN }}
           REGISTER: ${{ inputs.register }}
           MODUS: ${{ inputs.modus }}
@@ -144,4 +155,5 @@ jobs:
           if [ "$UTLOST_AV_ENDRING" = "true" ] || [ "$SKRIV_AUTH" = "true" ]; then args+=(--utlost-av-endring); fi
           # skriv_auth: filteret må være en mål-id, ikke en ref (ellers kunne alle Auth-mål på en ref skrives).
           if [ "$SKRIV_AUTH" = "true" ]; then args+=(--bare-id); fi
+          if [ "$ENDRINGSSJEKK" = "true" ]; then args+=(--endringssjekk); fi
           node .ci-workflows-doppler-synk/scripts/doppler-synk/synk.mjs "${args[@]}"
