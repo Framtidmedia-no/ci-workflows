@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { parseDopplerRef, validerRegister } from '../scripts/doppler-synk/register.mjs'
 import { hentVerdi, prefiks } from '../scripts/doppler-synk/doppler.mjs'
 import { vaultLik, vaultSkriv } from '../scripts/doppler-synk/vault.mjs'
+import { authSkriv } from '../scripts/doppler-synk/auth.mjs'
 
 // ---------- register og validering ----------
 
@@ -325,6 +326,79 @@ test('vaultSkriv kaster når update ikke treffer noen rad', async () => {
     () => vaultSkriv(fn, TOKEN, VAULT_REF, 'webhook_secret', FALSK_VAULT_VERDI),
     (e) => {
       assert.equal(e.message, `Vault-oppdatering traff ikke webhook_secret i ${VAULT_REF}`)
+      return true
+    },
+  )
+})
+
+// ---------- Auth-mål ----------
+
+const AUTH_REF = 'abcdefghijklmnopqrst'
+const FALSK_AUTH_VERDI = 'FALSK-AUTH-HEMMELIGHET-654'
+const AUTH_URL = `https://api.supabase.com/v1/projects/${AUTH_REF}/config/auth`
+
+/** Fake fetch som husker kallene. `svar` gir { ok, status } (standard 200). */
+function authFetch(svar = { ok: true, status: 200 }) {
+  const kall = []
+  const fn = async (url, init) => {
+    kall.push({ url, init })
+    return { ...svar, json: async () => ({ lekkasje: FALSK_AUTH_VERDI }), text: async () => FALSK_AUTH_VERDI }
+  }
+  return { fn, kall }
+}
+
+test('authSkriv sender bare valgt felt', async () => {
+  for (const felt of ['smtp_pass', 'security_captcha_secret']) {
+    const { fn, kall } = authFetch()
+    await authSkriv(fn, TOKEN, AUTH_REF, felt, FALSK_AUTH_VERDI)
+    assert.equal(kall.length, 1)
+    assert.equal(kall[0].url, AUTH_URL)
+    assert.equal(kall[0].init.method, 'PATCH')
+    assert.equal(kall[0].init.headers.Authorization, `Bearer ${TOKEN}`)
+    assert.deepEqual(JSON.parse(kall[0].init.body), { [felt]: FALSK_AUTH_VERDI })
+  }
+})
+
+test('authSkriv nekter andre felt uten å kalle fetch', async () => {
+  const { fn, kall } = authFetch()
+  for (const felt of ['site_url', 'security_captcha_enabled', 'SMTP_PASS', '', undefined, 'smtp_pass ']) {
+    await assert.rejects(() => authSkriv(fn, TOKEN, AUTH_REF, felt, FALSK_AUTH_VERDI), /Auth-felt/)
+  }
+  assert.equal(kall.length, 0)
+})
+
+test('authSkriv nekter tom eller ikke-tekst verdi uten å kalle fetch', async () => {
+  const { fn, kall } = authFetch()
+  for (const verdi of ['', undefined, null, 123, {}]) {
+    await assert.rejects(() => authSkriv(fn, TOKEN, AUTH_REF, 'smtp_pass', verdi), /Tom verdi/)
+  }
+  assert.equal(kall.length, 0)
+})
+
+test('authSkriv kaster uten verdi eller token i meldingen', async () => {
+  const { fn } = authFetch({ ok: false, status: 400 })
+  await assert.rejects(
+    () => authSkriv(fn, TOKEN, AUTH_REF, 'smtp_pass', FALSK_AUTH_VERDI),
+    (e) => {
+      assert.equal(e.message, `Supabase svarte 400 for Auth ${AUTH_REF}/smtp_pass`)
+      assert.ok(!e.message.includes(FALSK_AUTH_VERDI))
+      assert.ok(!e.message.includes(TOKEN))
+      assert.equal(e.cause, undefined)
+      return true
+    },
+  )
+})
+
+test('authSkriv feiler uten å lekke når fetch selv kaster', async () => {
+  const fn = async () => {
+    throw new Error(`nettverksfeil med ${FALSK_AUTH_VERDI} og ${TOKEN}`)
+  }
+  await assert.rejects(
+    () => authSkriv(fn, TOKEN, AUTH_REF, 'security_captcha_secret', FALSK_AUTH_VERDI),
+    (e) => {
+      assert.ok(!e.message.includes(FALSK_AUTH_VERDI))
+      assert.ok(!e.message.includes(TOKEN))
+      assert.equal(e.cause, undefined)
       return true
     },
   )
