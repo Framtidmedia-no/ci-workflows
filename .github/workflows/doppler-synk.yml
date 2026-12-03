@@ -55,10 +55,6 @@ on:
         description: Doppler-ref (prosjekt/config/NAVN) for hashlageret med sha256 av sist skrevne Auth-verdier. Tom = ingen hashport.
         type: string
         default: ''
-      runs-on:
-        description: Runner som JSON (f.eks. '"ubuntu-latest"' eller '["self-hosted","framtid-ci"]')
-        type: string
-        default: '"ubuntu-latest"'
       oauth-refresh-doppler:
         description: Doppler-ref (prosjekt/config/NAVN) der et rotert OAuth refresh token lagres. Tom = ingen OAuth.
         type: string
@@ -97,7 +93,8 @@ permissions: {}
 jobs:
   synk:
     name: Doppler-synk
-    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    # GitHub-hostet med vilje: ci-workflows er offentlig (gratis minutter), og egne runnere er stengt for offentlige repoer.
+    runs-on: ubuntu-latest
     # Motoren har eget totalbudsjett på 15 min for å starte nye mål; resten er margin for siste mål og varsling.
     timeout-minutes: 25
     environment: ${{ inputs.environment }}

@@ -59,8 +59,6 @@ jobs:
       modus: ${{ github.event_name == 'workflow_dispatch' && inputs.modus || 'synk' }}
       endringssjekk: ${{ github.event.schedule == '*/15 * * * *' }}
       hash-doppler: doppler-synk-framtid/prd/SYNK_AUTH_HASHER
-      # Offentlig repo: GitHub-hostede runnere er gratis her. CI_RUNS_ON flytter til egen runner (krever at runner-gruppen tillater offentlige repoer).
-      runs-on: ${{ vars.CI_RUNS_ON || '"ubuntu-latest"' }}
       filter: ${{ github.event_name == 'workflow_dispatch' && inputs.filter || '' }}
       utlost_av_endring: ${{ github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && inputs.utlost_av_endring) }}
       skriv_auth: ${{ github.event_name == 'workflow_dispatch' && inputs.skriv_auth }}
