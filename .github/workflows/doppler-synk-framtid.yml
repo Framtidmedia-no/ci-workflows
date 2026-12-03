@@ -1,5 +1,5 @@
 # Doppler-synk for Framtid Tech AS. Registeret er doppler-synk-framtid.json (Framtid og Gange-Rolv deles aldri).
-# Secrets ligger bare i environment `doppler-synk` (begrenset til main) og hentes av den kalte jobben.
+# Secrets ligger bare i environment `doppler-synk` (begrenset til main); jobben sender navnene, og den kalte jobben henter verdiene derfra.
 # Jobben hoppes over til repo-variabelen DOPPLER_SYNK_AKTIV er satt til 'true' (infrastrukturen finnes ikke før det).
 # Første Auth-skriving for et nytt mål: workflow_dispatch med modus synk, filter <id> og skriv_auth.
 name: Doppler-synk Framtid
@@ -51,3 +51,10 @@ jobs:
       filter: ${{ github.event_name == 'workflow_dispatch' && inputs.filter || '' }}
       utlost_av_endring: ${{ github.event_name == 'repository_dispatch' }}
       skriv_auth: ${{ github.event_name == 'workflow_dispatch' && inputs.skriv_auth }}
+    # Navnene må sendes, ellers blir miljø-secretene tomme i den kalte jobben (GitHub-dokumentert).
+    # Verdiene finnes bare i environment `doppler-synk` og hentes av den kalte jobben.
+    secrets:
+      DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
+      SUPABASE_BOT_TOKEN: ${{ secrets.SUPABASE_BOT_TOKEN }}
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+      KUMA_PUSH_URL: ${{ secrets.KUMA_PUSH_URL }}

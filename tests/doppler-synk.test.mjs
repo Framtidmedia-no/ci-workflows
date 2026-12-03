@@ -1602,6 +1602,32 @@ test('doppler-synk-framtid.yml: felles kø, skriv_auth og ci-ref videresendes', 
   assert.match(wf, /utlost_av_endring: \$\{\{ github\.event_name == 'repository_dispatch' \}\}/)
 })
 
+// GitHub: miljø-secrets i en gjenbrukbar workflow blir tom streng uten feil hvis kalleren ikke sender dem
+// (med navn eller inherit). Kalleren sender de fire med navn; verdien hentes fra miljøet i den kalte jobben.
+const SYNK_SECRETS = ['DOPPLER_TOKEN', 'SUPABASE_BOT_TOKEN', 'SLACK_WEBHOOK_URL', 'KUMA_PUSH_URL']
+
+test('doppler-synk-framtid.yml sender miljø-secretene med navn, aldri inherit', () => {
+  const wf = lesWf('doppler-synk-framtid.yml')
+  assert.ok(!/secrets: inherit/.test(wf), 'inherit sender alle secrets, bare de fire skal med')
+  const blokk = wf.match(/\n {4}secrets:\n((?: {6}[A-Z_]+: [^\n]+\n?)+)/)
+  assert.ok(blokk, 'jobben mangler secrets:-blokk')
+  const sendt = blokk[1].trim().split('\n').map((l) => l.trim())
+  assert.deepEqual(sendt, SYNK_SECRETS.map((n) => `${n}: \${{ secrets.${n} }}`))
+})
+
+test('doppler-synk.yml krever token-secretene og bruker secrets bare i env:', () => {
+  const wf = lesWf('doppler-synk.yml')
+  for (const n of ['DOPPLER_TOKEN', 'SUPABASE_BOT_TOKEN']) {
+    assert.match(wf, new RegExp(`\\n {6}${n}:\\n {8}required: true\\n`), n)
+  }
+  for (const n of ['SLACK_WEBHOOK_URL', 'KUMA_PUSH_URL']) {
+    assert.match(wf, new RegExp(`\\n {6}${n}:\\n {8}required: false\\n`), n)
+  }
+  assert.match(wf, /environment: \$\{\{ inputs\.environment \}\}/)
+  assert.ok(!/secrets\./.test(synkSteg()), 'secrets skal aldri stå i run:')
+  for (const n of SYNK_SECRETS) assert.match(wf, new RegExp(`\\n {10}${n}: \\$\\{\\{ secrets\\.${n} \\}\\}\\n`), n)
+})
+
 const REPO_ROT = fileURLToPath(new URL('..', import.meta.url))
 const kjorSjekkRegister = (sti) =>
   spawnSync(process.execPath, ['scripts/doppler-synk/sjekk-register.mjs', sti], { cwd: REPO_ROT, encoding: 'utf8' })
