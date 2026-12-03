@@ -1,0 +1,66 @@
+# Doppler-synkmotoren: kjører scripts/doppler-synk/synk.mjs mot ett register.
+# Doppler er kilden, motoren skriver til mål (Supabase, Vercel m.fl.), verifiserer med ekte kall og varsler i Slack bare ved feil.
+# Hemmelighetene hører til environment `doppler-synk` (kun main) og sendes til steget bare via env:, aldri via uttrykk i run:.
+name: Doppler-synk
+
+on:
+  workflow_call:
+    inputs:
+      register:
+        description: Sti til registerfila (JSON) i dette repoet
+        type: string
+        required: true
+      modus:
+        description: synk eller bare_verifiser
+        type: string
+        default: synk
+      filter:
+        description: Valgfri id eller ref som begrenser kjøringen til ett mål
+        type: string
+        default: ''
+      utlost_av_endring:
+        description: true når kjøringen er utløst av en Doppler-endring (da kan auth-mål skrives)
+        type: boolean
+        default: false
+    secrets:
+      DOPPLER_TOKEN:
+        required: true
+      SUPABASE_BOT_TOKEN:
+        required: true
+      SLACK_WEBHOOK_URL:
+        required: true
+      KUMA_PUSH_URL:
+        required: true
+
+permissions: {}
+
+jobs:
+  synk:
+    name: Doppler-synk
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: doppler-synk
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+      - name: Kjør synk
+        env:
+          DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
+          SUPABASE_BOT_TOKEN: ${{ secrets.SUPABASE_BOT_TOKEN }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          KUMA_PUSH_URL: ${{ secrets.KUMA_PUSH_URL }}
+          REGISTER: ${{ inputs.register }}
+          MODUS: ${{ inputs.modus }}
+          FILTER: ${{ inputs.filter }}
+          UTLOST_AV_ENDRING: ${{ inputs.utlost_av_endring }}
+        run: |
+          args=(--register "$REGISTER" --modus "$MODUS")
+          if [ -n "$FILTER" ]; then args+=(--filter "$FILTER"); fi
+          if [ "$UTLOST_AV_ENDRING" = "true" ]; then args+=(--utlost-av-endring); fi
+          node scripts/doppler-synk/synk.mjs "${args[@]}"

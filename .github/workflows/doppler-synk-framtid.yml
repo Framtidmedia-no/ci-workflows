@@ -1,0 +1,47 @@
+# Doppler-synk for Framtid Tech AS. Registeret er doppler-synk-framtid.json (Framtid og Gange-Rolv deles aldri).
+# Jobben hoppes over til repo-variabelen DOPPLER_SYNK_AKTIV er satt til 'true' (infrastrukturen finnes ikke før det).
+name: Doppler-synk Framtid
+
+on:
+  schedule:
+    - cron: '37 4 * * *'
+  workflow_dispatch:
+    inputs:
+      modus:
+        description: synk eller bare_verifiser
+        type: choice
+        options:
+          - synk
+          - bare_verifiser
+        default: bare_verifiser
+      filter:
+        description: Valgfri id eller ref som begrenser kjøringen til ett mål
+        type: string
+        default: ''
+  repository_dispatch:
+    types: [doppler-endret]
+
+# Kjøringer går i kø og avbrytes aldri midt i en skriving.
+concurrency:
+  group: doppler-synk-framtid
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  synk:
+    name: Synk Framtid
+    if: vars.DOPPLER_SYNK_AKTIV == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/doppler-synk.yml
+    with:
+      register: doppler-synk-framtid.json
+      modus: ${{ github.event_name == 'workflow_dispatch' && inputs.modus || 'synk' }}
+      filter: ${{ github.event_name == 'workflow_dispatch' && inputs.filter || '' }}
+      utlost_av_endring: ${{ github.event_name == 'repository_dispatch' }}
+    secrets:
+      DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
+      SUPABASE_BOT_TOKEN: ${{ secrets.SUPABASE_BOT_TOKEN }}
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+      KUMA_PUSH_URL: ${{ secrets.KUMA_PUSH_URL }}

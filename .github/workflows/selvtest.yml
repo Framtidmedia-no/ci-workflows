@@ -20,6 +20,18 @@ jobs:
         with:
           node-version: '24'
       - run: node --test tests/ssrf-drift.test.mjs
+  doppler-synk:
+    name: doppler-synk-motoren (register, verifisering, vask, varsling)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+      - run: node --test tests/doppler-synk.test.mjs
   tree-gronn:
     name: tree-gronn.yml gjenbruker bare bevist grønt og kjører alt ved tvil
     runs-on: ubuntu-latest
