@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { parseDopplerRef, validerRegister } from '../scripts/doppler-synk/register.mjs'
+import { hentVerdi, prefiks } from '../scripts/doppler-synk/doppler.mjs'
 
 // ---------- register og validering ----------
 
@@ -101,4 +102,52 @@ test('parseDopplerRef kaster ved manglende ledd', () => {
   assert.throws(() => parseDopplerRef('a/b/c/d'))
   assert.throws(() => parseDopplerRef(''))
   assert.throws(() => parseDopplerRef(undefined))
+})
+
+// ---------- Doppler-klient ----------
+
+const TOKEN = 'FALSK-TESTTOKEN-skal-aldri-lekke'
+
+test('hentVerdi returnerer computed-verdien', async () => {
+  const kall = []
+  const fakeFetch = async (url, init) => {
+    kall.push({ url, init })
+    return { ok: true, status: 200, json: async () => ({ secret: { value: { raw: 'rå', computed: 'beregnet' } } }) }
+  }
+  const v = await hentVerdi(fakeFetch, TOKEN, 'framtid-crm/prd/WEBHOOK_SECRET')
+  assert.equal(v, 'beregnet')
+  assert.equal(kall.length, 1)
+  const u = new URL(kall[0].url)
+  assert.equal(u.origin + u.pathname, 'https://api.doppler.com/v3/configs/config/secret')
+  assert.equal(u.searchParams.get('project'), 'framtid-crm')
+  assert.equal(u.searchParams.get('config'), 'prd')
+  assert.equal(u.searchParams.get('name'), 'WEBHOOK_SECRET')
+  assert.equal(kall[0].init.headers.Authorization, `Bearer ${TOKEN}`)
+})
+
+test('hentVerdi kaster uten verdi i meldingen ved 404', async () => {
+  const fakeFetch = async () => ({ ok: false, status: 404, json: async () => ({ messages: [`Fant ikke ${TOKEN}`] }), text: async () => TOKEN })
+  await assert.rejects(
+    () => hentVerdi(fakeFetch, TOKEN, 'framtid-crm/prd/MANGLER'),
+    (e) => {
+      assert.ok(!e.message.includes(TOKEN))
+      assert.ok(e.message.includes('404'))
+      assert.ok(e.message.includes('framtid-crm/prd/MANGLER'))
+      return true
+    },
+  )
+})
+
+test('hentVerdi kaster når svaret mangler computed-verdi', async () => {
+  const fakeFetch = async () => ({ ok: true, status: 200, json: async () => ({ secret: { value: {} } }) })
+  await assert.rejects(() => hentVerdi(fakeFetch, TOKEN, 'a/b/C'), /mangler/)
+})
+
+test('prefiks gir 8 hex-tegn', () => {
+  const p = prefiks('hemmelig')
+  assert.match(p, /^[0-9a-f]{8}$/)
+  assert.equal(p, prefiks('hemmelig'))
+  assert.notEqual(p, prefiks('hemmelig2'))
+  // sha256("abc") starter med ba7816bf
+  assert.equal(prefiks('abc'), 'ba7816bf')
 })
