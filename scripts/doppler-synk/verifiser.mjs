@@ -146,7 +146,11 @@ async function verifiserAuthEpost(fetchFn, mal, v, ctx) {
       } catch {
         // Ugyldig JSON: ingen id, og ingen svartekst i meldingen.
       }
-      if (!res.ok) return { ok: false, detalj: `invite svarte ${res.status} for ${ref}` }
+      if (!res.ok) {
+        // 5xx uten id: brukeren kan ha blitt opprettet før feilen, og blir da ikke slettet.
+        const kanVaereOpprettet = res.status >= 500 && !brukerId
+        return { ok: false, detalj: `invite svarte ${res.status} for ${ref}${kanVaereOpprettet ? `; ${gjenglemt}` : ''}` }
+      }
       if (!brukerId) return { ok: false, detalj: `invite-svaret manglet bruker-id for ${ref}; ${gjenglemt}` }
       return ventPaaLevering(fetchFn, resendNokkel, adresse, { naa, sov, venteMs, intervallMs })
     })()

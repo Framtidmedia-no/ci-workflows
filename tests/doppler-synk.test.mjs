@@ -9,6 +9,8 @@ import { hentVerdi, prefiks } from '../scripts/doppler-synk/doppler.mjs'
 import { vaultLik, vaultSkriv } from '../scripts/doppler-synk/vault.mjs'
 import { authSkriv } from '../scripts/doppler-synk/auth.mjs'
 import { verifiser } from '../scripts/doppler-synk/verifiser.mjs'
+import { kjorSynk, formaterLinje, medVern, main } from '../scripts/doppler-synk/synk.mjs'
+import { varsle } from '../scripts/doppler-synk/varsle.mjs'
 
 // ---------- register og validering ----------
 
@@ -733,4 +735,378 @@ test('http gir ok:false når forvent ikke er en liste', async () => {
   const r = await verifiser(async () => ({ ok: true, status: 200 }), mal, { verdi: V_VERDI, dopplerToken: TOKEN })
   assert.equal(r.ok, false)
   assert.match(r.detalj, /forvent/)
+})
+
+// ---------- Verifiseringer: carry fra Task 5 ----------
+
+test('auth-epost: invite 5xx uten bruker-id nevner mulig gjenglemt testbruker', async () => {
+  const f = authEpostFetch({ resendSvar: () => 'delivered', invite: 503 })
+  const r = await verifiser(f.fn, authEpostMal, authCtx(falskKlokke()))
+  assert.equal(r.ok, false)
+  assert.match(r.detalj, /503/)
+  assert.ok(r.detalj.includes(`mulig gjenglemt testbruker ${f.adresse()}`), r.detalj)
+  utenLekkasje(r)
+
+  // 4xx betyr at brukeren ikke ble opprettet: ingen gjenglemt-tekst.
+  const f4 = authEpostFetch({ resendSvar: () => 'delivered', invite: 422 })
+  const r4 = await verifiser(f4.fn, authEpostMal, authCtx(falskKlokke()))
+  assert.ok(!r4.detalj.includes('gjenglemt'), r4.detalj)
+})
+
+// ---------- Orkestrering og varsling ----------
+
+const S_REF = 'zxcrpsvvssdjrkwbyefs'
+const S_VERDI = 'FALSK-SYNK-VERDI-4242'
+const S_SB_TOKEN = 'FALSK-SUPABASE-BOT-TOKEN-1313'
+const S_SLACK = 'https://slack.eksempel.test/webhook/FALSKSLACKHEMMELIG'
+const S_KUMA = 'https://uptime.eksempel.test/api/push/FALSKKUMAHEMMELIG'
+const S_HEMMELIGE = [S_VERDI, S_SB_TOKEN, TOKEN, 'FALSKKUMAHEMMELIG', 'FALSKSLACKHEMMELIG']
+const S_TOKENS = { doppler: TOKEN, supabase: S_SB_TOKEN }
+
+const vaultMal = (id, over = {}) => ({
+  id,
+  doppler: `gange-rolv-catering/prd/${id.toUpperCase().replaceAll('-', '_')}`,
+  paakoblet: true,
+  mal: { type: 'vault', ref: S_REF, navn: id.replaceAll('-', '_') },
+  verifiser: { type: 'http', url: `https://${S_REF}.supabase.co/functions/v1/${id}`, forvent: [200], bearer_fra_vault: true },
+  ...over,
+})
+const authSmtpMal = (over = {}) => ({
+  id: 'catering-smtp',
+  doppler: 'gange-rolv-catering/prd/RESEND_API_KEY',
+  paakoblet: true,
+  mal: { type: 'auth', ref: S_REF, felt: 'smtp_pass' },
+  verifiser: { type: 'http', url: `https://${S_REF}.supabase.co/auth/v1/health`, forvent: [200] },
+  ...over,
+})
+const authCaptchaMal = (over = {}) => ({
+  id: 'catering-captcha',
+  doppler: 'gange-rolv-catering/prd/TURNSTILE_SECRET',
+  paakoblet: true,
+  mal: { type: 'auth', ref: S_REF, felt: 'security_captcha_secret' },
+  verifiser: { type: 'captcha' },
+  ...over,
+})
+const register = (mal) => ({ instans: 'gr', doppler_prosjekter: ['gange-rolv-catering'], mal })
+
+/**
+ * Falsk verden for hele løpet. `vault[navn]` = 'lik' | 'ulik' | 'mangler'. `http[sti]` = status.
+ * `kast` = id-er der Doppler-hentingen kaster. Alle kall logges som { hva, url, init }.
+ */
+function synkVerden({ vault = {}, http = {}, turnstile = ['invalid-input-response'], kast = new Set(), projects = [S_REF] } = {}) {
+  const kall = []
+  const fn = async (url, init = {}) => {
+    const u = new URL(url)
+    const logg = (hva) => kall.push({ hva, url, init })
+    if (u.hostname === 'api.doppler.com') {
+      logg('doppler')
+      const navn = u.searchParams.get('name')
+      if ([...kast].some((id) => id.toUpperCase().replaceAll('-', '_') === navn)) throw new Error(`nett nede ${S_VERDI}`)
+      return { ok: true, status: 200, json: async () => ({ secret: { value: { computed: S_VERDI } } }) }
+    }
+    if (u.hostname === 'api.supabase.com' && u.pathname === '/v1/projects') {
+      logg('projects')
+      return { ok: true, status: 200, json: async () => projects.map((ref) => ({ id: ref, ref, name: 'x' })) }
+    }
+    if (u.hostname === 'api.supabase.com' && u.pathname.endsWith('/database/query')) {
+      const { query } = JSON.parse(init.body)
+      // Navnet står som `name = 'x'`, eller som andre argument til create_secret.
+      const navn = (/name = '([a-z0-9_]+)'/.exec(query) ?? /create_secret\(\$1::text, '([a-z0-9_]+)'\)/.exec(query))?.[1]
+      const tilstand = vault[navn] ?? 'lik'
+      if (query.includes(' as lik ')) {
+        logg(`vaultLik:${navn}`)
+        return { ok: true, status: 200, json: async () => (tilstand === 'mangler' ? [] : [{ lik: tilstand === 'lik' }]) }
+      }
+      if (query.startsWith('select id from vault.secrets')) {
+        logg(`vaultFinnes:${navn}`)
+        return { ok: true, status: 200, json: async () => (tilstand === 'mangler' ? [] : [{ id: 'x' }]) }
+      }
+      logg(`vaultSkriv:${navn}`)
+      return { ok: true, status: 200, json: async () => [{}] }
+    }
+    if (u.hostname === 'api.supabase.com' && u.pathname.endsWith('/config/auth')) {
+      logg(`authSkriv:${Object.keys(JSON.parse(init.body))[0]}`)
+      return { ok: true, status: 200, json: async () => ({}) }
+    }
+    if (u.hostname === 'challenges.cloudflare.com') {
+      logg('turnstile')
+      return { ok: true, status: 200, json: async () => ({ success: false, 'error-codes': turnstile }) }
+    }
+    if (u.hostname === `${S_REF}.supabase.co`) {
+      logg(`verifiser:${u.pathname}`)
+      const status = http[u.pathname] ?? 200
+      return { ok: status < 300, status }
+    }
+    if (u.hostname === 'slack.eksempel.test') {
+      logg('slack')
+      return { ok: true, status: 200, text: async () => 'ok' }
+    }
+    if (u.hostname === 'uptime.eksempel.test') {
+      logg('kuma')
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    }
+    throw new Error(`uventet url ${url}`)
+  }
+  const hva = () => kall.map((k) => k.hva)
+  const skrivinger = () => hva().filter((h) => h.startsWith('vaultSkriv') || h.startsWith('authSkriv'))
+  return { fn, kall, hva, skrivinger }
+}
+
+const synkOpts = (over = {}) => ({ modus: 'synk', utlostAvEndring: false, tokens: S_TOKENS, ...over })
+
+function utenSynkLekkasje(tekst) {
+  for (const h of S_HEMMELIGE) assert.ok(!tekst.includes(h), `lekker ${h}`)
+}
+
+test('kjorSynk skriver ikke når paakoblet er false', async () => {
+  const w = synkVerden({ vault: { a: 'ulik', b: 'mangler' } })
+  const reg = register([
+    vaultMal('a', { paakoblet: false }),
+    vaultMal('b', { paakoblet: false }),
+    authSmtpMal({ paakoblet: false }),
+    authCaptchaMal({ paakoblet: false }),
+  ])
+  const res = await kjorSynk(w.fn, reg, synkOpts({ utlostAvEndring: true }))
+  assert.deepEqual(w.skrivinger(), [])
+  assert.equal(res.length, 4)
+  // Verifiseringen kjøres likevel.
+  assert.ok(w.hva().includes('verifiser:/functions/v1/a'))
+  assert.ok(w.hva().includes('turnstile'))
+
+  // bare_verifiser skriver heller aldri, selv påkoblet og utløst av endring.
+  const w2 = synkVerden({ vault: { a: 'ulik' } })
+  await kjorSynk(w2.fn, register([vaultMal('a'), authSmtpMal(), authCaptchaMal()]), synkOpts({ modus: 'bare_verifiser', utlostAvEndring: true }))
+  assert.deepEqual(w2.skrivinger(), [])
+})
+
+test('kjorSynk skriver ved ulik og verifiserer etterpå', async () => {
+  const w = synkVerden({ vault: { a: 'ulik', b: 'lik', c: 'mangler' } })
+  const res = await kjorSynk(w.fn, register([vaultMal('a'), vaultMal('b'), vaultMal('c')]), synkOpts())
+  const h = w.hva()
+  assert.ok(h.indexOf('vaultSkriv:a') > -1)
+  assert.ok(h.indexOf('verifiser:/functions/v1/a') > h.indexOf('vaultSkriv:a'), 'verifisering etter skriving')
+  assert.ok(!h.includes('vaultSkriv:b'), 'lik skal ikke skrives')
+  assert.ok(h.includes('vaultSkriv:c'), 'mangler skal opprettes')
+  const [a, b, c] = res
+  assert.deepEqual([a.status, a.steg], ['skrev', 'verifiser'])
+  assert.deepEqual([b.status, b.steg], ['lik', 'verifiser'])
+  assert.equal(c.status, 'skrev')
+  assert.equal(a.id, 'a')
+  assert.equal(a.ref, S_REF)
+  assert.equal(a.mal, 'vault:a')
+
+  // Verifisering som feiler etter skriving gir FEIL i steg verifiser.
+  const w2 = synkVerden({ vault: { a: 'ulik' }, http: { '/functions/v1/a': 401 } })
+  const [r2] = await kjorSynk(w2.fn, register([vaultMal('a')]), synkOpts())
+  assert.deepEqual([r2.status, r2.steg], ['FEIL', 'verifiser'])
+})
+
+test('kjorSynk kjører auth etter vault', async () => {
+  const w = synkVerden({ vault: { a: 'ulik', b: 'ulik' } })
+  // Auth står først i registeret, men skal kjøres sist.
+  const res = await kjorSynk(w.fn, register([authSmtpMal(), vaultMal('a'), authCaptchaMal(), vaultMal('b')]), synkOpts({ utlostAvEndring: true }))
+  const h = w.hva()
+  const sisteVault = Math.max(h.lastIndexOf('verifiser:/functions/v1/a'), h.lastIndexOf('verifiser:/functions/v1/b'))
+  const forsteAuth = h.findIndex((x) => x.startsWith('authSkriv') || x === 'turnstile' || x === 'verifiser:/auth/v1/health')
+  assert.ok(sisteVault > -1 && forsteAuth > sisteVault, `rekkefølge: ${h.join(' ')}`)
+  assert.deepEqual(res.map((r) => r.id), ['a', 'b', 'catering-smtp', 'catering-captcha'])
+  assert.deepEqual(w.skrivinger().filter((s) => s.startsWith('auth')), ['authSkriv:smtp_pass', 'authSkriv:security_captcha_secret'])
+})
+
+test('kjorSynk skriver ikke auth uten utlostAvEndring', async () => {
+  const w = synkVerden()
+  const res = await kjorSynk(w.fn, register([authSmtpMal(), authCaptchaMal()]), synkOpts({ utlostAvEndring: false }))
+  assert.deepEqual(w.skrivinger(), [])
+  // Verifiseringen kjøres fortsatt (nattlig).
+  assert.deepEqual(res.map((r) => r.status), ['verifisert', 'verifisert'])
+})
+
+test('kjorSynk: captcha verifiseres før skriving, og skrives ikke når verifiseringen feiler', async () => {
+  const w = synkVerden()
+  await kjorSynk(w.fn, register([authCaptchaMal()]), synkOpts({ utlostAvEndring: true }))
+  assert.ok(w.hva().indexOf('turnstile') > -1)
+  assert.ok(w.hva().indexOf('turnstile') < w.hva().indexOf('authSkriv:security_captcha_secret'))
+
+  const w2 = synkVerden({ turnstile: ['invalid-input-secret'] })
+  const [r] = await kjorSynk(w2.fn, register([authCaptchaMal()]), synkOpts({ utlostAvEndring: true }))
+  assert.deepEqual(w2.skrivinger(), [])
+  assert.deepEqual([r.status, r.steg], ['FEIL', 'verifiser'])
+  assert.match(r.detalj, /ikke skrevet/)
+})
+
+test('kjorSynk fortsetter etter at ett mål kaster', async () => {
+  const w = synkVerden({ vault: { b: 'ulik' }, kast: new Set(['a']) })
+  const res = await kjorSynk(w.fn, register([vaultMal('a'), vaultMal('b'), authSmtpMal()]), synkOpts({ utlostAvEndring: true }))
+  assert.equal(res.length, 3)
+  assert.deepEqual([res[0].status, res[0].steg], ['FEIL', 'hent'])
+  assert.equal(res[1].status, 'skrev')
+  assert.equal(res[2].status, 'skrev')
+  for (const r of res) utenSynkLekkasje(r.detalj)
+})
+
+test('kjorSynk filtrerer på id eller ref', async () => {
+  const w = synkVerden()
+  const res = await kjorSynk(w.fn, register([vaultMal('a'), vaultMal('b')]), synkOpts({ filter: 'b' }))
+  assert.deepEqual(res.map((r) => r.id), ['b'])
+  const res2 = await kjorSynk(w.fn, register([vaultMal('a'), vaultMal('b')]), synkOpts({ filter: S_REF }))
+  assert.deepEqual(res2.map((r) => r.id), ['a', 'b'])
+})
+
+test('formaterLinje viser ref-prefiks, mål, steg og status', () => {
+  const linje = formaterLinje({ id: 'a', ref: S_REF, mal: 'vault:edge_service_key', steg: 'verifiser', status: 'lik', detalj: 'lik Doppler, verifisert 200' })
+  assert.match(linje, /zxcrps…/)
+  assert.match(linje, /vault:edge_service_key/)
+  assert.match(linje, /verifiser/)
+  assert.match(linje, /lik Doppler, verifisert 200/)
+})
+
+test('varsle sender down til Kuma når én feilet', async () => {
+  const w = synkVerden()
+  const res = [
+    { id: 'a', ref: S_REF, mal: 'vault:a', steg: 'verifiser', status: 'lik', detalj: 'ok' },
+    { id: 'b', ref: S_REF, mal: 'vault:b', steg: 'skriv', status: 'FEIL', detalj: 'Supabase svarte 500' },
+  ]
+  await varsle(w.fn, res, { slackUrl: S_SLACK, kumaPushUrl: S_KUMA })
+  const slack = w.kall.filter((k) => k.hva === 'slack')
+  assert.equal(slack.length, 1)
+  const tekst = JSON.parse(slack[0].init.body).text
+  assert.match(tekst, /vault:b/)
+  assert.match(tekst, /skriv/)
+  const kuma = w.kall.filter((k) => k.hva === 'kuma')
+  assert.equal(kuma.length, 1)
+  const ku = new URL(kuma[0].url)
+  assert.equal(ku.searchParams.get('status'), 'down')
+  assert.match(ku.searchParams.get('msg'), /1/)
+  assert.equal(ku.pathname, '/api/push/FALSKKUMAHEMMELIG')
+
+  // Alt grønt: ingen Slack, Kuma up.
+  const w2 = synkVerden()
+  await varsle(w2.fn, [res[0]], { slackUrl: S_SLACK, kumaPushUrl: S_KUMA })
+  assert.equal(w2.kall.filter((k) => k.hva === 'slack').length, 0)
+  assert.equal(new URL(w2.kall.find((k) => k.hva === 'kuma').url).searchParams.get('status'), 'up')
+})
+
+test('varsle kaster fast tekst uten URL når Slack feiler, men pusher Kuma likevel', async () => {
+  const kall = []
+  const fn = async (url) => {
+    kall.push(url)
+    if (url.startsWith('https://slack.eksempel.test')) throw new Error(`nede ${S_SLACK}`)
+    return { ok: true, status: 200 }
+  }
+  const feil = [{ id: 'b', ref: S_REF, mal: 'vault:b', steg: 'skriv', status: 'FEIL', detalj: 'x' }]
+  await assert.rejects(varsle(fn, feil, { slackUrl: S_SLACK, kumaPushUrl: S_KUMA }), (e) => {
+    utenSynkLekkasje(e.message)
+    return /Slack/.test(e.message)
+  })
+  assert.ok(kall.some((u) => u.startsWith('https://uptime.eksempel.test')))
+})
+
+test('medVern: alle kall får tidsavbrudd og redirect:error', async () => {
+  const sett = []
+  const vernet = medVern(async (url, init) => {
+    sett.push(init)
+    return { ok: true, status: 200 }
+  })
+  await vernet('https://eksempel.test/a', { method: 'POST', headers: { a: 'b' } })
+  assert.equal(sett[0].redirect, 'error')
+  assert.ok(sett[0].signal instanceof AbortSignal)
+  assert.equal(sett[0].method, 'POST')
+})
+
+test('medVern avbryter et kall som henger, og følger ikke redirect (ekte fetch mot lokal server)', async () => {
+  const { createServer } = await import('node:http')
+  let maaletTruffet = false
+  const server = createServer((req, res) => {
+    if (req.url === '/henger') return // svarer aldri
+    if (req.url === '/omdiriger') {
+      res.writeHead(302, { Location: '/maal' })
+      return res.end()
+    }
+    if (req.url === '/maal') maaletTruffet = true
+    res.end('ok')
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const base = `http://127.0.0.1:${server.address().port}`
+  try {
+    const vernet = medVern(fetch, { timeoutMs: 100 })
+    const start = Date.now()
+    await assert.rejects(vernet(`${base}/henger`), (e) => /tidsavbrudd/.test(e.message))
+    assert.ok(Date.now() - start < 5_000)
+    await assert.rejects(vernet(`${base}/omdiriger`), (e) => /omdirigering|nettverk/.test(e.message))
+    assert.equal(maaletTruffet, false, 'redirect skal ikke følges')
+  } finally {
+    server.closeAllConnections()
+    await new Promise((r) => server.close(r))
+  }
+})
+
+/** Kjører main med falsk verden og fanger stdout/stderr. */
+async function kjorMain(w, args, { register: reg, env = {} } = {}) {
+  const ut = []
+  const feil = []
+  const kode = await main(args, {
+    env: { DOPPLER_TOKEN: TOKEN, SUPABASE_BOT_TOKEN: S_SB_TOKEN, SLACK_WEBHOOK_URL: S_SLACK, KUMA_PUSH_URL: S_KUMA, ...env },
+    fetch: w.fn,
+    lesFil: async () => JSON.stringify(reg),
+    ut: (s) => ut.push(s),
+    feil: (s) => feil.push(s),
+  })
+  return { kode, ut: ut.join('\n'), feil: feil.join('\n') }
+}
+
+test('ingen verdi i noen formatert linje', async () => {
+  const w = synkVerden({ vault: { a: 'ulik', b: 'lik' }, http: { '/functions/v1/b': 500 }, kast: new Set(['c']) })
+  const reg = register([vaultMal('a'), vaultMal('b'), vaultMal('c'), authSmtpMal(), authCaptchaMal()])
+  const r = await kjorMain(w, ['--register', 'reg.json', '--modus', 'synk', '--utlost-av-endring'], { register: reg })
+  assert.equal(r.kode, 1)
+  assert.ok(r.ut.includes('zxcrps…'), r.ut)
+  utenSynkLekkasje(r.ut)
+  utenSynkLekkasje(r.feil)
+  for (const k of w.kall.filter((k) => k.hva === 'slack')) utenSynkLekkasje(k.init.body)
+  // To FEIL (b verifiser, c hent) gir to Slack-meldinger og Kuma down.
+  assert.equal(w.kall.filter((k) => k.hva === 'slack').length, 2)
+  assert.equal(new URL(w.kall.find((k) => k.hva === 'kuma').url).searchParams.get('status'), 'down')
+})
+
+test('main: alle kall går gjennom medVern (redirect:error + signal)', async () => {
+  const w = synkVerden({ vault: { a: 'ulik' } })
+  const r = await kjorMain(w, ['--register', 'reg.json', '--modus', 'synk', '--utlost-av-endring'], { register: register([vaultMal('a'), authCaptchaMal()]) })
+  assert.equal(r.kode, 0, r.ut + r.feil)
+  assert.ok(w.kall.length > 5)
+  for (const k of w.kall) {
+    assert.equal(k.init.redirect, 'error', k.hva)
+    assert.ok(k.init.signal instanceof AbortSignal, k.hva)
+  }
+  assert.equal(new URL(w.kall.find((k) => k.hva === 'kuma').url).searchParams.get('status'), 'up')
+})
+
+test('main: refs kommer fra GET /v1/projects med bot-token, og ukjent ref stopper alt', async () => {
+  const w = synkVerden({ projects: ['aaaaaaaaaaaaaaaaaaaa'] })
+  const r = await kjorMain(w, ['--register', 'reg.json', '--modus', 'synk'], { register: register([vaultMal('a')]) })
+  assert.equal(r.kode, 1)
+  const p = w.kall.find((k) => k.hva === 'projects')
+  assert.equal(p.url, 'https://api.supabase.com/v1/projects')
+  assert.equal(p.init.headers.Authorization, `Bearer ${S_SB_TOKEN}`)
+  // Ingenting etter valideringen: ingen Doppler, ingen Vault, ingen varsling.
+  assert.deepEqual(w.hva(), ['projects'])
+  assert.match(r.feil, /finnes ikke i instansens organisasjon/)
+  utenSynkLekkasje(r.feil)
+})
+
+test('main: ugyldige argumenter og manglende tokens gir exit 1 uten kall', async () => {
+  const w = synkVerden()
+  assert.equal((await kjorMain(w, ['--modus', 'synk'], { register: register([]) })).kode, 1)
+  assert.equal((await kjorMain(w, ['--register', 'r.json', '--modus', 'alt'], { register: register([]) })).kode, 1)
+  assert.equal((await kjorMain(w, ['--register', 'r.json', '--modus', 'synk'], { register: register([]), env: { SUPABASE_BOT_TOKEN: '' } })).kode, 1)
+  assert.equal(w.kall.length, 0)
+})
+
+test('main: filter som ikke treffer noe gir exit 1, og filtrert grønn kjøring sender ikke Kuma up', async () => {
+  const w = synkVerden()
+  const r = await kjorMain(w, ['--register', 'r.json', '--modus', 'synk', '--filter', 'finnes-ikke'], { register: register([vaultMal('a')]) })
+  assert.equal(r.kode, 1)
+  const w2 = synkVerden()
+  const r2 = await kjorMain(w2, ['--register', 'r.json', '--modus', 'synk', '--filter', 'a'], { register: register([vaultMal('a')]) })
+  assert.equal(r2.kode, 0, r2.ut + r2.feil)
+  assert.equal(w2.kall.filter((k) => k.hva === 'kuma').length, 0)
 })

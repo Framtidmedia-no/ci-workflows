@@ -1,0 +1,292 @@
+// Orkestrering for Doppler-synk-motoren: henter hver Doppler-verdi i registeret, sammenligner og
+// skriver til Supabase Vault/Auth, verifiserer med et ekte kall og varsler ved feil.
+//
+// Porter mot prod (det som avgjør om noe skrives):
+// - `paakoblet: false` eller modus `bare_verifiser`: aldri vaultSkriv eller authSkriv.
+// - Vault skrives bare når verdien er ulik eller mangler.
+// - Auth skrives bare når kjøringen er utløst av en Doppler-endring (`utlostAvEndring`).
+// - Alle Vault-mål kjøres før alle Auth-mål.
+// - Captcha-secret verifiseres mot Turnstile FØR den skrives, og skrives ikke hvis det feiler.
+//
+// Sikkerhet: utdata (linjer, Slack, feilmeldinger) bygges av id, ref, mål, steg, status og faste
+// tekster. Verdier og token vaskes i tillegg bort fra hver detalj som et siste vern.
+// Alle utgående kall går gjennom `medVern` (tidsavbrudd + ingen omdirigering), satt på én gang i main.
+//
+// CLI: node scripts/doppler-synk/synk.mjs --register <fil> --modus synk|bare_verifiser
+//        [--filter <id|ref>] [--utlost-av-endring]
+// Env: DOPPLER_TOKEN, SUPABASE_BOT_TOKEN, SLACK_WEBHOOK_URL, KUMA_PUSH_URL.
+import { readFile } from 'node:fs/promises'
+import { realpathSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+import { parseArgs } from 'node:util'
+
+import { validerRegister } from './register.mjs'
+import { hentVerdi } from './doppler.mjs'
+import { vaultLik, vaultSkriv } from './vault.mjs'
+import { authSkriv } from './auth.mjs'
+import { verifiser } from './verifiser.mjs'
+import { varsle } from './varsle.mjs'
+
+export const MODUSER = ['synk', 'bare_verifiser']
+const STANDARD_TIMEOUT_MS = 30_000
+const PROSJEKTER_URL = 'https://api.supabase.com/v1/projects'
+const GYLDIG_REF = /^[a-z]{20}$/
+
+/**
+ * Pakker inn fetch slik at hvert kall får tidsavbrudd og `redirect: 'error'`. En omdirigering
+ * kunne ellers sendt Authorization-headeren (token eller verdi) videre til en annen vert.
+ * Feil fra fetch erstattes med fast tekst med bare vertsnavnet: originalen kan sitere URL og headers.
+ */
+export function medVern(fetchFn, { timeoutMs = STANDARD_TIMEOUT_MS } = {}) {
+  return async (url, init = {}) => {
+    const tid = AbortSignal.timeout(timeoutMs)
+    const signal = init.signal ? AbortSignal.any([init.signal, tid]) : tid
+    let vert
+    try {
+      vert = new URL(url).host
+    } catch {
+      vert = 'ugyldig URL'
+    }
+    try {
+      return await fetchFn(url, { ...init, signal, redirect: 'error' })
+    } catch {
+      if (tid.aborted) throw new Error(`Kall mot ${vert} avbrutt (tidsavbrudd ${timeoutMs} ms)`)
+      throw new Error(`Kall mot ${vert} feilet (nettverk eller omdirigering)`)
+    }
+  }
+}
+
+/** Erstatter hver kjent hemmelighet i teksten. Siste vern, i tillegg til at modulene aldri tar dem med. */
+function vask(tekst, hemmelige) {
+  let ut = String(tekst)
+  for (const h of hemmelige) {
+    if (typeof h === 'string' && h.length > 0) ut = ut.replaceAll(h, '[skjult]')
+  }
+  return ut
+}
+
+const feilTekst = (e) => (e instanceof Error ? e.message : 'ukjent feil')
+
+const malNavn = (m) => `${m.mal?.type}:${m.mal?.type === 'auth' ? m.mal?.felt : m.mal?.navn}`
+
+/** Hvorfor et mål ikke skal skrives i denne kjøringen, eller null hvis det kan skrives. */
+function hindring(m, { modus, utlostAvEndring }) {
+  if (m.paakoblet !== true) return 'ikke påkoblet'
+  if (modus !== 'synk') return 'bare_verifiser'
+  if (m.mal?.type === 'auth' && utlostAvEndring !== true) return 'ikke utløst av endring'
+  return null
+}
+
+/**
+ * Kjører synken for registeret.
+ * @param {typeof fetch} fetchFn
+ * @param {{ instans: string, mal: object[] }} reg  Validert register
+ * @param {{ modus: 'synk'|'bare_verifiser', filter?: string, utlostAvEndring: boolean,
+ *           tokens: { doppler: string, supabase: string } }} opts
+ * @returns {Promise<Array<{ id: string, ref: string, mal: string, steg: 'hent'|'sammenlign'|'skriv'|'verifiser',
+ *           status: 'lik'|'skrev'|'verifisert'|'FEIL', detalj: string }>>}
+ */
+export async function kjorSynk(fetchFn, reg, opts) {
+  const { modus, filter, tokens } = opts ?? {}
+  if (!MODUSER.includes(modus)) throw new Error(`Ukjent modus (tillatt: ${MODUSER.join(', ')})`)
+  if (typeof tokens?.doppler !== 'string' || tokens.doppler === '' || typeof tokens?.supabase !== 'string' || tokens.supabase === '') {
+    throw new Error('Doppler- og Supabase-token må være satt')
+  }
+  const valgt = reg.mal.filter((m) => !filter || m.id === filter || m.mal?.ref === filter)
+  // Vault først, så Auth (Auth-feil kan stenge innlogging, så den kjøres sist).
+  const rekkefolge = [...valgt.filter((m) => m.mal?.type === 'vault'), ...valgt.filter((m) => m.mal?.type === 'auth')]
+
+  const resultater = []
+  // Sekvensielt: Auth skal ikke starte før Vault er ferdig, og prod-skrivinger skal ikke gå i parallell.
+  for (const m of rekkefolge) resultater.push(await kjorMal(fetchFn, m, opts))
+  return resultater
+}
+
+async function kjorMal(fetchFn, m, opts) {
+  const { tokens } = opts
+  const r = { id: m.id, ref: m.mal?.ref, mal: malNavn(m) }
+  let steg = 'hent'
+  let verdi
+  try {
+    verdi = await hentVerdi(fetchFn, tokens.doppler, m.doppler)
+    const ctx = { verdi, dopplerToken: tokens.doppler }
+    const grunn = hindring(m, opts)
+    const ferdig = m.mal.type === 'vault' ? await kjorVault(fetchFn, m, verdi, ctx, grunn, tokens, (s) => (steg = s)) : await kjorAuth(fetchFn, m, verdi, ctx, grunn, tokens, (s) => (steg = s))
+    return { ...r, ...ferdig, detalj: vask(ferdig.detalj, [verdi, tokens.doppler, tokens.supabase]) }
+  } catch (e) {
+    // Ett mål som kaster stopper ikke de andre.
+    return { ...r, steg, status: 'FEIL', detalj: vask(feilTekst(e), [verdi, tokens.doppler, tokens.supabase]) }
+  }
+}
+
+async function kjorVault(fetchFn, m, verdi, ctx, grunn, tokens, settSteg) {
+  const { ref, navn } = m.mal
+  settSteg('sammenlign')
+  const sammen = await vaultLik(fetchFn, tokens.supabase, ref, navn, verdi)
+  const skriv = sammen !== 'lik' && grunn === null
+  let tekst = { lik: 'lik Doppler', ulik: 'ulik Doppler', mangler: 'mangler i Vault' }[sammen]
+  if (skriv) {
+    settSteg('skriv')
+    await vaultSkriv(fetchFn, tokens.supabase, ref, navn, verdi)
+    tekst += ', skrevet'
+  } else if (sammen !== 'lik') {
+    tekst += `, ikke skrevet (${grunn})`
+  }
+  settSteg('verifiser')
+  const v = await verifiser(fetchFn, m, ctx)
+  const status = !v.ok ? 'FEIL' : skriv ? 'skrev' : sammen === 'lik' ? 'lik' : 'verifisert'
+  return { steg: 'verifiser', status, detalj: `${tekst}, ${v.detalj}` }
+}
+
+async function kjorAuth(fetchFn, m, verdi, ctx, grunn, tokens, settSteg) {
+  const { ref, felt } = m.mal
+  const skriv = grunn === null
+
+  // Captcha: feil secret stenger innlogging, så den bevises mot Turnstile før den skrives.
+  if (skriv && m.verifiser?.type === 'captcha') {
+    settSteg('verifiser')
+    const v = await verifiser(fetchFn, m, ctx)
+    if (!v.ok) return { steg: 'verifiser', status: 'FEIL', detalj: `${v.detalj}; ikke skrevet` }
+    settSteg('skriv')
+    await authSkriv(fetchFn, tokens.supabase, ref, felt, verdi)
+    return { steg: 'skriv', status: 'skrev', detalj: `${v.detalj}, skrevet` }
+  }
+
+  if (skriv) {
+    settSteg('skriv')
+    await authSkriv(fetchFn, tokens.supabase, ref, felt, verdi)
+  }
+  settSteg('verifiser')
+  const v = await verifiser(fetchFn, m, ctx)
+  const status = !v.ok ? 'FEIL' : skriv ? 'skrev' : 'verifisert'
+  return { steg: 'verifiser', status, detalj: `${skriv ? 'skrevet' : `ikke skrevet (${grunn})`}, ${v.detalj}` }
+}
+
+/** Én logglinje per resultat, f.eks. «lik crm-edge zxcrps… vault:edge_service_key [verifiser]: lik Doppler, verifisert 200». */
+export function formaterLinje(r) {
+  const kortRef = typeof r.ref === 'string' ? `${r.ref.slice(0, 6)}…` : '?'
+  return `${r.status} ${r.id} ${kortRef} ${r.mal} [${r.steg}]: ${r.detalj}`
+}
+
+/** Refs bot-brukeren ser (GET /v1/projects). Eneste kilde til refs for validerRegister. */
+export async function hentRefs(fetchFn, supabaseToken) {
+  const res = await fetchFn(PROSJEKTER_URL, {
+    headers: { Authorization: `Bearer ${supabaseToken}`, Accept: 'application/json' },
+  })
+  if (!res.ok) throw new Error(`Supabase svarte ${res.status} for /v1/projects`)
+  let liste
+  try {
+    liste = await res.json()
+  } catch {
+    throw new Error('Supabase-svaret for /v1/projects var ikke gyldig JSON')
+  }
+  if (!Array.isArray(liste)) throw new Error('Supabase-svaret for /v1/projects var ikke en liste')
+  return new Set(liste.map((p) => p?.ref ?? p?.id).filter((s) => typeof s === 'string' && GYLDIG_REF.test(s)))
+}
+
+const BRUK = 'Bruk: synk.mjs --register <fil> --modus synk|bare_verifiser [--filter <id|ref>] [--utlost-av-endring]'
+
+/**
+ * CLI-inngang. Avhengigheter sendes inn for testing. Returnerer exit-koden.
+ * @returns {Promise<number>}
+ */
+export async function main(argv, deps = {}) {
+  const {
+    env = process.env,
+    fetch: fetchFn = globalThis.fetch,
+    lesFil = (sti) => readFile(sti, 'utf8'),
+    ut = (s) => console.log(s),
+    feil = (s) => console.error(s),
+  } = deps
+  const hemmelige = [env.DOPPLER_TOKEN, env.SUPABASE_BOT_TOKEN, env.SLACK_WEBHOOK_URL, env.KUMA_PUSH_URL]
+  const skrivUt = (s) => ut(vask(s, hemmelige))
+  const skrivFeil = (s) => feil(vask(s, hemmelige))
+
+  let args
+  try {
+    args = parseArgs({
+      args: argv,
+      options: {
+        register: { type: 'string' },
+        modus: { type: 'string' },
+        filter: { type: 'string' },
+        'utlost-av-endring': { type: 'boolean', default: false },
+      },
+      strict: true,
+      allowPositionals: false,
+    }).values
+  } catch {
+    skrivFeil(BRUK)
+    return 1
+  }
+  if (!args.register || !MODUSER.includes(args.modus)) {
+    skrivFeil(BRUK)
+    return 1
+  }
+  if (!env.DOPPLER_TOKEN || !env.SUPABASE_BOT_TOKEN) {
+    skrivFeil('DOPPLER_TOKEN og SUPABASE_BOT_TOKEN må være satt')
+    return 1
+  }
+
+  try {
+    let reg
+    try {
+      reg = JSON.parse(await lesFil(args.register))
+    } catch {
+      skrivFeil(`Kunne ikke lese registeret ${args.register}`)
+      return 1
+    }
+
+    // Ett vern for alle utgående kall: Doppler, Supabase, Resend, Cloudflare, Slack og Kuma.
+    const vernet = medVern(fetchFn)
+
+    const refs = await hentRefs(vernet, env.SUPABASE_BOT_TOKEN)
+    const validering = validerRegister(reg, refs)
+    if (!validering.ok) {
+      skrivFeil('Registeret er ugyldig, ingenting kjøres:')
+      for (const f of validering.feil) skrivFeil(`- ${f}`)
+      return 1
+    }
+
+    const resultater = await kjorSynk(vernet, reg, {
+      modus: args.modus,
+      filter: args.filter,
+      utlostAvEndring: args['utlost-av-endring'],
+      tokens: { doppler: env.DOPPLER_TOKEN, supabase: env.SUPABASE_BOT_TOKEN },
+    })
+    if (args.filter && resultater.length === 0) {
+      skrivFeil(`Filteret «${args.filter}» traff ingen mål`)
+      return 1
+    }
+
+    for (const r of resultater) skrivUt(formaterLinje(r))
+    const antallFeil = resultater.filter((r) => r.status === 'FEIL').length
+    skrivUt(`Doppler-synk ${reg.instans} (${args.modus}): ${resultater.length} mål, ${antallFeil} FEIL`)
+
+    // En filtrert kjøring dekker ikke hele registeret, så den får ikke melde Kuma «up».
+    const kumaPushUrl = args.filter && antallFeil === 0 ? undefined : env.KUMA_PUSH_URL
+    if (!env.KUMA_PUSH_URL) skrivFeil('KUMA_PUSH_URL mangler: Kuma ble ikke varslet')
+    let varslingFeilet = false
+    try {
+      await varsle(vernet, resultater, { slackUrl: env.SLACK_WEBHOOK_URL, kumaPushUrl, instans: reg.instans })
+    } catch (e) {
+      skrivFeil(feilTekst(e))
+      varslingFeilet = true
+    }
+    return antallFeil > 0 || varslingFeilet ? 1 : 0
+  } catch (e) {
+    skrivFeil(`Doppler-synk stoppet: ${feilTekst(e)}`)
+    return 1
+  }
+}
+
+function erHovedmodul() {
+  if (!process.argv[1]) return false
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href
+  } catch {
+    return false
+  }
+}
+
+if (erHovedmodul()) process.exitCode = await main(process.argv.slice(2))
