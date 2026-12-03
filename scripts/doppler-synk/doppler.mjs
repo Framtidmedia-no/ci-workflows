@@ -39,7 +39,8 @@ export async function hentVerdi(fetchFn, token, ref) {
   } catch {
     throw new Error(`Doppler-svaret var ikke gyldig JSON for ${ref}`)
   }
-  const verdi = body?.secret?.value?.computed
+  // Doppler svarer { success, name, value: { raw, computed, … } }: verdien ligger på toppnivå, ikke under `secret`.
+  const verdi = body?.value?.computed
   if (typeof verdi !== 'string') throw new Error(`Doppler-svaret mangler computed-verdi for ${ref}`)
   return verdi
 }
