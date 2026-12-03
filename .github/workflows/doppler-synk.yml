@@ -1,6 +1,7 @@
 # Doppler-synkmotoren: kjører scripts/doppler-synk/synk.mjs mot ett register.
 # Doppler er kilden, motoren skriver til mål (Supabase, Vercel m.fl.), verifiserer med ekte kall og varsler i Slack bare ved feil.
-# Hemmelighetene hører til environment `doppler-synk` (kun main) og sendes til steget bare via env:, aldri via uttrykk i run:.
+# Secrets lagres bare i environment `doppler-synk`, som er begrenset til `main`, aldri på repo- eller org-nivå.
+# Den kalte jobben har `environment`, så `secrets.*` hentes derfra. De sendes til steget bare via env:, aldri via uttrykk i run:.
 name: Doppler-synk
 
 on:
@@ -22,15 +23,10 @@ on:
         description: true når kjøringen er utløst av en Doppler-endring (da kan auth-mål skrives)
         type: boolean
         default: false
-    secrets:
-      DOPPLER_TOKEN:
-        required: true
-      SUPABASE_BOT_TOKEN:
-        required: true
-      SLACK_WEBHOOK_URL:
-        required: true
-      KUMA_PUSH_URL:
-        required: true
+      environment:
+        description: Navnet på GitHub-environmentet som holder secrets (hver instans har sitt eget)
+        type: string
+        default: doppler-synk
 
 permissions: {}
 
@@ -39,7 +35,7 @@ jobs:
     name: Doppler-synk
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment: doppler-synk
+    environment: ${{ inputs.environment }}
     permissions:
       contents: read
     steps:
@@ -60,6 +56,9 @@ jobs:
           FILTER: ${{ inputs.filter }}
           UTLOST_AV_ENDRING: ${{ inputs.utlost_av_endring }}
         run: |
+          case "$MODUS" in synk|bare_verifiser) ;; *) echo "Ugyldig modus" >&2; exit 1 ;; esac
+          case "$FILTER" in -*) echo "Ugyldig filter" >&2; exit 1 ;; esac
+          case "$REGISTER" in /*|*..*) echo "Ugyldig registersti" >&2; exit 1 ;; esac
           args=(--register "$REGISTER" --modus "$MODUS")
           if [ -n "$FILTER" ]; then args+=(--filter "$FILTER"); fi
           if [ "$UTLOST_AV_ENDRING" = "true" ]; then args+=(--utlost-av-endring); fi
