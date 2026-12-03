@@ -51,6 +51,25 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tests/runner-vakt.test.sh
+  lint-gate-typecheck:
+    name: lint-gate typecheck-command tåler env-prefiks, og ingen template injection i run-blokker
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: bash tests/lint-gate-typecheck.test.sh
+  claude-code-install:
+    name: sentry-agent installerer Claude Code med låst sha256, ikke curl | bash
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # Kjører blokken fra sentry-agent.yml på samme runnertype: riktig sjekksum installerer, feil sjekksum stopper.
+      - run: bash tests/claude-code-install.test.sh kjor
   csp-sjekk:
     name: csp-sjekk gir riktige advarsler og aldri exit ≠ 0
     runs-on: ubuntu-latest
