@@ -80,3 +80,21 @@ jobs:
       - run: node --test tests/sentry-koble.test.mjs
       - run: node --test tests/sentry-finn-sak.test.mjs
       - run: bash tests/sentry-agent-testbevis.test.sh
+  safe-chain:
+    name: Aikido Safe Chain blokkerer malware ved install (lint-gate, sentry-agent)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+      # Statisk: blokkene er like, versjonen er låst og stegrekkefølgen er riktig. Isolert: sjekksum, npm og pnpm.
+      - run: bash tests/safe-chain.test.sh
+      # Ende til ende som i lint-gate.yml: steget legger shimsene i GITHUB_PATH, og et SENERE steg blir stoppet.
+      - name: Safe Chain-steget fra lint-gate.yml
+        run: bash tests/safe-chain.test.sh steg
+      - name: npm install safe-chain-test blokkeres i neste steg
+        run: bash tests/safe-chain.test.sh blokkerer
