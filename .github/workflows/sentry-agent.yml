@@ -91,6 +91,9 @@ env:
   # Samme versjoner som anthropics/claude-code-action@61a9c27 (v1.0.269) bruker. Installeres FØR egress-sperren,
   # så agent-steget bare trenger Anthropic (og GitHub-API-et, se under).
   CLAUDE_CODE_VERSION: '2.1.319'
+  # sha256 for linux-x64-binæren i versjonen over, fra downloads.claude.ai/claude-code-releases/<versjon>/manifest.json.
+  # Oppdateres sammen med versjonen (tests/claude-code-install.test.sh).
+  CLAUDE_CODE_SHA256: 'dabafec82ca1319fa43d8be36a10fc61b1d11821cb98ad5df04ad95e199b8eed'
   CLAUDE_ACTION_DIR: _actions/anthropics/claude-code-action/61a9c274fa7110a66dfafc1bbbced03833eb25fe
   # Aikido Safe Chain: samme låste versjon og sjekksum som i lint-gate.yml (tests/safe-chain.test.sh sjekker det).
   SAFECHAIN_VERSION: '1.5.30'
@@ -373,8 +376,26 @@ jobs:
         if: steps.finn.outputs.kjor == 'true'
         run: |
           set -euo pipefail
-          curl -fsSL https://claude.ai/install.sh | bash -s -- "$CLAUDE_CODE_VERSION"
-          test -x "$HOME/.local/bin/claude"
+          # >>> claude-code
+          # Låst versjon og sha256 (fra releasens manifest.json), ikke installasjonsskriptet fra claude.ai: et endret
+          # installasjonsskript eller en byttet binær stopper her i stedet for å kjøre. Samme blokk i triage og fiks.
+          [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ] || { echo "::error::Claude Code er låst for linux-x64, runneren er $(uname -s)-$(uname -m)."; exit 1; }
+          bin="$RUNNER_TEMP/claude-$CLAUDE_CODE_VERSION"
+          url="https://downloads.claude.ai/claude-code-releases/${CLAUDE_CODE_VERSION}/linux-x64/claude"
+          if ! curl -fsSL --retry 3 --retry-delay 2 --max-time 300 -o "$bin" "$url"; then
+            echo "::error::Kunne ikke laste ned Claude Code ${CLAUDE_CODE_VERSION}."
+            exit 1
+          fi
+          if ! echo "${CLAUDE_CODE_SHA256}  $bin" | sha256sum -c - >/dev/null; then
+            rm -f "$bin"
+            echo "::error::Sjekksummen for Claude Code ${CLAUDE_CODE_VERSION} stemmer ikke. Stopper i stedet for å kjøre en uverifisert binær."
+            exit 1
+          fi
+          mkdir -p "$HOME/.local/bin"
+          install -m 0755 "$bin" "$HOME/.local/bin/claude"
+          rm -f "$bin"
+          "$HOME/.local/bin/claude" --version | grep -qF "$CLAUDE_CODE_VERSION" || { echo "::error::Installert Claude Code er ikke ${CLAUDE_CODE_VERSION}."; exit 1; }
+          # <<< claude-code
           dir="$RUNNER_WORKSPACE/../$CLAUDE_ACTION_DIR"
           [ -f "$dir/package.json" ] || { echo "::error::Fant ikke claude-code-action i $dir"; exit 1; }
           (cd "$dir" && bun install --production)
@@ -651,8 +672,26 @@ jobs:
         id: claudecode
         run: |
           set -euo pipefail
-          curl -fsSL https://claude.ai/install.sh | bash -s -- "$CLAUDE_CODE_VERSION"
-          test -x "$HOME/.local/bin/claude"
+          # >>> claude-code
+          # Låst versjon og sha256 (fra releasens manifest.json), ikke installasjonsskriptet fra claude.ai: et endret
+          # installasjonsskript eller en byttet binær stopper her i stedet for å kjøre. Samme blokk i triage og fiks.
+          [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ] || { echo "::error::Claude Code er låst for linux-x64, runneren er $(uname -s)-$(uname -m)."; exit 1; }
+          bin="$RUNNER_TEMP/claude-$CLAUDE_CODE_VERSION"
+          url="https://downloads.claude.ai/claude-code-releases/${CLAUDE_CODE_VERSION}/linux-x64/claude"
+          if ! curl -fsSL --retry 3 --retry-delay 2 --max-time 300 -o "$bin" "$url"; then
+            echo "::error::Kunne ikke laste ned Claude Code ${CLAUDE_CODE_VERSION}."
+            exit 1
+          fi
+          if ! echo "${CLAUDE_CODE_SHA256}  $bin" | sha256sum -c - >/dev/null; then
+            rm -f "$bin"
+            echo "::error::Sjekksummen for Claude Code ${CLAUDE_CODE_VERSION} stemmer ikke. Stopper i stedet for å kjøre en uverifisert binær."
+            exit 1
+          fi
+          mkdir -p "$HOME/.local/bin"
+          install -m 0755 "$bin" "$HOME/.local/bin/claude"
+          rm -f "$bin"
+          "$HOME/.local/bin/claude" --version | grep -qF "$CLAUDE_CODE_VERSION" || { echo "::error::Installert Claude Code er ikke ${CLAUDE_CODE_VERSION}."; exit 1; }
+          # <<< claude-code
           dir="$RUNNER_WORKSPACE/../$CLAUDE_ACTION_DIR"
           [ -f "$dir/package.json" ] || { echo "::error::Fant ikke claude-code-action i $dir"; exit 1; }
           (cd "$dir" && bun install --production)

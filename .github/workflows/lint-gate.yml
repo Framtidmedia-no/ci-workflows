@@ -232,6 +232,7 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
         env:
           MAKS_ADVARSLER: ${{ inputs.maks-advarsler }}
+          RUN: ${{ steps.pm.outputs.run }}
         run: |
           set -o pipefail
           # --relative: bare filer under working-directory, med sti relativt til den.
@@ -251,9 +252,9 @@ jobs:
             ARGS+=(--max-warnings "$MAKS_ADVARSLER")
             echo "Advarsler i endrede filer teller (maks $MAKS_ADVARSLER)."
           fi
-          if ! ${{ steps.pm.outputs.run }} eslint "${ARGS[@]}" "${FILER[@]}"; then
+          if ! $RUN eslint "${ARGS[@]}" "${FILER[@]}"; then
             if [ -n "$MAKS_ADVARSLER" ]; then
-              echo "::error::Lint-port 1 feilet: feil eller flere enn $MAKS_ADVARSLER advarsler i filene PR-en endrer. Rett opp advarslene (kjør '${{ steps.pm.outputs.run }} eslint <fil>' lokalt)."
+              echo "::error::Lint-port 1 feilet: feil eller flere enn $MAKS_ADVARSLER advarsler i filene PR-en endrer. Rett opp advarslene (kjør '$RUN eslint <fil>' lokalt)."
             fi
             exit 1
           fi
@@ -354,7 +355,9 @@ jobs:
           RUN: ${{ steps.pm.outputs.run }}
         run: |
           if [ -n "$INPUT_TYPECHECK_COMMAND" ]; then
-            $INPUT_TYPECHECK_COMMAND
+            # eval: typecheck-command er en shell-kommando fra kallerens egen workflow-fil (ikke PR-data), og
+            # må tåle env-prefiks som `NODE_OPTIONS=... pnpm exec tsc` (Mobile-Drift). Ordsplitting gjør ikke det.
+            eval "$INPUT_TYPECHECK_COMMAND"
           else
             $RUN tsc --noEmit
           fi
