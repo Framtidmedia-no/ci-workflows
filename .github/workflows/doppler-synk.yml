@@ -46,6 +46,18 @@ on:
         description: Navnet på GitHub-environmentet som holder secrets (hver instans har sitt eget)
         type: string
         default: doppler-synk
+    # Navnene må deklareres her for at miljø-secretene skal nå `secrets.*` i en gjenbrukbar workflow
+    # (uten dette er de tomme, verifisert 03.12.2026). Calleren sender dem ikke: jobben har
+    # `environment`, og da brukes miljøets verdier.
+    secrets:
+      DOPPLER_TOKEN:
+        required: false
+      SUPABASE_BOT_TOKEN:
+        required: false
+      SLACK_WEBHOOK_URL:
+        required: false
+      KUMA_PUSH_URL:
+        required: false
 
 permissions: {}
 
