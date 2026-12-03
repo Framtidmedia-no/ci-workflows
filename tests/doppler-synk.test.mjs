@@ -18,6 +18,17 @@ import { kjorSynk, formaterLinje, medVern, main } from '../scripts/doppler-synk/
 import { sjekkRegister } from '../scripts/doppler-synk/sjekk-register.mjs'
 import { varsle } from '../scripts/doppler-synk/varsle.mjs'
 
+/** Sant når url har nøyaktig dette vertsnavnet (og denne stien, hvis gitt). Aldri prefiks eller delstreng. */
+function erUrl(url, vertsnavn, sti) {
+  let u
+  try {
+    u = new URL(url)
+  } catch {
+    return false
+  }
+  return u.hostname === vertsnavn && (sti === undefined || u.pathname === sti)
+}
+
 // ---------- register og validering ----------
 
 const REF = 'abcdefghijklmnopqrst'
@@ -647,7 +658,7 @@ test('auth-epost ok når Resend sier delivered', async () => {
   assert.equal(invite.init.headers.apikey, V_SERVICE_ROLE)
   assert.equal(invite.init.headers.Authorization, `Bearer ${V_SERVICE_ROLE}`)
 
-  const resend = f.kall.find((k) => k.url.startsWith('https://api.resend.com/emails'))
+  const resend = f.kall.find((k) => erUrl(k.url, 'api.resend.com', '/emails'))
   assert.equal(resend.init.headers.Authorization, `Bearer ${V_RESEND}`)
 
   const slett = f.kall.filter((k) => k.init.method === 'DELETE')
@@ -671,7 +682,7 @@ test('auth-epost feiler ved tidsavbrudd', async () => {
   assert.equal(r.ok, false)
   assert.match(r.detalj, /50 ms/)
   // Med 5 ms intervall og 50 ms frist blir det et endelig antall polls, ikke heng.
-  const polls = f.kall.filter((k) => k.url.startsWith('https://api.resend.com')).length
+  const polls = f.kall.filter((k) => erUrl(k.url, 'api.resend.com')).length
   assert.ok(polls >= 2 && polls <= 12, `polls: ${polls}`)
   utenLekkasje(r)
 })
@@ -688,7 +699,7 @@ test('auth-epost sletter testbruker også ved feil', async () => {
   // Resend-kallet kaster: slettingen skjer likevel.
   const f = authEpostFetch({ resendSvar: () => 'sent' })
   const kastende = async (url, init) => {
-    if (url.startsWith('https://api.resend.com')) throw new Error(`nett ${V_RESEND}`)
+    if (erUrl(url, 'api.resend.com')) throw new Error(`nett ${V_RESEND}`)
     return f.fn(url, init)
   }
   const r = await verifiser(kastende, authEpostMal, authCtx(falskKlokke(), 50))
@@ -766,7 +777,7 @@ test('auth-epost avslutter med venteMs og intervallMs som NaN', async () => {
   assert.equal(r.ok, false)
   // Standardverdiene brukes: 120 000 ms frist, 5 000 ms intervall.
   assert.match(r.detalj, /120000 ms/)
-  const polls = f.kall.filter((k) => k.url.startsWith('https://api.resend.com')).length
+  const polls = f.kall.filter((k) => erUrl(k.url, 'api.resend.com')).length
   assert.ok(polls > 1 && polls <= 30, `polls: ${polls}`)
   assert.equal(f.kall.filter((k) => k.init.method === 'DELETE').length, 1)
 })
@@ -1101,7 +1112,7 @@ test('varsle kaster fast tekst uten URL når Slack feiler, men pusher Kuma likev
   const kall = []
   const fn = async (url) => {
     kall.push(url)
-    if (url.startsWith('https://slack.eksempel.test')) throw new Error(`nede ${S_SLACK}`)
+    if (erUrl(url, 'slack.eksempel.test')) throw new Error(`nede ${S_SLACK}`)
     return { ok: true, status: 200 }
   }
   const feil = [{ id: 'b', ref: S_REF, mal: 'vault:b', steg: 'skriv', status: 'FEIL', detalj: 'x' }]
@@ -1109,7 +1120,7 @@ test('varsle kaster fast tekst uten URL når Slack feiler, men pusher Kuma likev
     utenSynkLekkasje(e.message)
     return /Slack/.test(e.message)
   })
-  assert.ok(kall.some((u) => u.startsWith('https://uptime.eksempel.test')))
+  assert.ok(kall.some((u) => erUrl(u, 'uptime.eksempel.test')))
 })
 
 test('medVern: alle kall får tidsavbrudd og redirect:error', async () => {
@@ -1463,12 +1474,34 @@ test('doppler-synk-framtid.yml: felles kø, skriv_auth og ci-ref videresendes', 
   assert.match(wf, /utlost_av_endring: \$\{\{ github\.event_name == 'repository_dispatch' \}\}/)
 })
 
+const REPO_ROT = fileURLToPath(new URL('..', import.meta.url))
+const kjorSjekkRegister = (sti) =>
+  spawnSync(process.execPath, ['scripts/doppler-synk/sjekk-register.mjs', sti], { cwd: REPO_ROT, encoding: 'utf8' })
+
 test('selvtest sjekker Framtid-registeret, og registeret er gyldig', () => {
   assert.match(lesWf('selvtest.yml'), /- run: node scripts\/doppler-synk\/sjekk-register\.mjs doppler-synk-framtid\.json\n/)
-  const skript = fileURLToPath(new URL('../scripts/doppler-synk/sjekk-register.mjs', import.meta.url))
-  const reg = fileURLToPath(new URL('../doppler-synk-framtid.json', import.meta.url))
-  const r = spawnSync(process.execPath, [skript, reg], { encoding: 'utf8' })
+  const r = kjorSjekkRegister('doppler-synk-framtid.json')
   assert.equal(r.status, 0, r.stderr)
+})
+
+test('sjekk-register avviser stier utenfor arbeidsmappa, med fast melding og exit 1', () => {
+  const utenfor = mkdtempSync(join(tmpdir(), 'doppler-synk-utenfor-'))
+  writeFileSync(join(utenfor, 'reg.json'), '{"instans":"framtid","doppler_prosjekter":[],"mal":[]}')
+  for (const sti of [join(utenfor, 'reg.json'), '../reg.json', 'scripts/../../reg.json', '/etc/hosts.json']) {
+    const r = kjorSjekkRegister(sti)
+    assert.equal(r.status, 1, sti)
+    assert.equal(r.stderr.trim(), 'Registerstien må være en .json-fil i arbeidsmappa', sti)
+    assert.equal(r.stdout, '')
+  }
+})
+
+test('sjekk-register avviser filer som ikke slutter på .json, med fast melding og exit 1', () => {
+  for (const sti of ['tests/doppler-synk.test.mjs', 'package.json.bak', 'doppler-synk-framtid.json/', '.']) {
+    const r = kjorSjekkRegister(sti)
+    assert.equal(r.status, 1, sti)
+    assert.equal(r.stderr.trim(), 'Registerstien må være en .json-fil i arbeidsmappa', sti)
+    assert.equal(r.stdout, '')
+  }
 })
 
 test('doppler-synk.yml: ci-ref må være en full commit-SHA', () => {

@@ -4,8 +4,10 @@
 // Om refs faktisk hører til instansens organisasjon sjekkes bare i ekte kjøring (synk.mjs).
 //
 // CLI: node scripts/doppler-synk/sjekk-register.mjs <registerfil>
+// Stien må være en .json-fil i arbeidsmappa (etter at symlenker er løst opp); alt annet avvises.
 import { readFile } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
+import { resolve, relative, isAbsolute, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { validerRegister } from './register.mjs'
@@ -19,15 +21,39 @@ export function sjekkRegister(reg) {
   return validerRegister(reg, refs)
 }
 
+const STI_FEIL = 'Registerstien må være en .json-fil i arbeidsmappa'
+
+/** Absolutt sti til registeret hvis det er en eksisterende .json-fil inne i `rot`, ellers null. */
+export function trygRegisterSti(sti, rot = process.cwd()) {
+  if (typeof sti !== 'string' || !sti.endsWith('.json')) return null
+  let ekteRot
+  let ekteSti
+  try {
+    ekteRot = realpathSync(rot)
+    ekteSti = realpathSync(resolve(rot, sti))
+  } catch {
+    return null
+  }
+  const rel = relative(ekteRot, ekteSti)
+  if (rel === '' || isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`)) return null
+  if (!ekteSti.endsWith('.json')) return null
+  return ekteSti
+}
+
 async function cli(argv) {
   const [sti] = argv
   if (!sti) {
     console.error('Bruk: sjekk-register.mjs <registerfil>')
     return 1
   }
+  const trygg = trygRegisterSti(sti)
+  if (trygg === null) {
+    console.error(STI_FEIL)
+    return 1
+  }
   let reg
   try {
-    reg = JSON.parse(await readFile(sti, 'utf8'))
+    reg = JSON.parse(await readFile(trygg, 'utf8'))
   } catch {
     console.error(`Kunne ikke lese registeret ${sti}`)
     return 1
