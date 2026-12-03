@@ -1309,14 +1309,49 @@ test('kjorSynk: authSkriv som kaster gir FEIL i steg skriv', async () => {
 
 // ---------- Final review fix-bølge ----------
 
-test('kjorSynk: captcha-feltet pre-verifiseres uansett verifiser-type, og skrives ikke ved feil', async () => {
-  // Registeret skal stoppe dette, men porten i synk.mjs knyttes til feltet, ikke til verifiser-typen.
-  const w = synkVerden({ http: { '/auth/v1/health': 500 } })
-  const m = authCaptchaMal({ verifiser: { type: 'http', url: `https://${S_REF}.supabase.co/auth/v1/health`, forvent: [200] } })
-  const [r] = await kjorSynk(w.fn, register([m]), synkOpts({ utlostAvEndring: true }))
+test('kjorSynk: captcha-feltet verifiseres mot Turnstile før skriving, uansett verifiser-type', async () => {
+  // Uvalidert mål med http-verifisering: registeret skal stoppe dette, men porten i synk.mjs
+  // knyttes til feltet og bruker alltid captcha-verifisering (forsvar i dybden).
+  const httpVerifiser = { type: 'http', url: `https://${S_REF}.supabase.co/auth/v1/health`, forvent: [200] }
+  const w = synkVerden({ turnstile: ['invalid-input-secret'] })
+  const [r] = await kjorSynk(w.fn, register([authCaptchaMal({ verifiser: httpVerifiser })]), synkOpts({ utlostAvEndring: true }))
   assert.deepEqual(w.skrivinger(), [])
+  assert.ok(w.hva().includes('turnstile'), w.hva().join(' '))
+  assert.ok(!w.hva().includes('verifiser:/auth/v1/health'), 'http-verifiseringen skal ikke brukes')
   assert.deepEqual([r.status, r.steg], ['FEIL', 'verifiser'])
   assert.match(r.detalj, /ikke skrevet/)
+
+  // http-endepunktet svarer 200, men det teller ikke: bare Turnstile avgjør.
+  const w2 = synkVerden()
+  const [r2] = await kjorSynk(w2.fn, register([authCaptchaMal({ verifiser: httpVerifiser })]), synkOpts({ utlostAvEndring: true }))
+  assert.ok(w2.hva().indexOf('turnstile') > -1 && w2.hva().indexOf('turnstile') < w2.hva().indexOf('authSkriv:security_captcha_secret'))
+  assert.ok(!w2.hva().includes('verifiser:/auth/v1/health'))
+  assert.equal(r2.status, 'skrev')
+})
+
+test('kjorSynk: bareId gjør at filteret bare treffer id, ikke ref', async () => {
+  const w = synkVerden()
+  const res = await kjorSynk(w.fn, register([vaultMal('a'), vaultMal('b')]), synkOpts({ filter: S_REF, bareId: true }))
+  assert.deepEqual(res, [])
+  const res2 = await kjorSynk(w.fn, register([vaultMal('a'), vaultMal('b')]), synkOpts({ filter: 'b', bareId: true }))
+  assert.deepEqual(res2.map((r) => r.id), ['b'])
+})
+
+test('main: --bare-id med filter som ikke er en mål-id gir exit 1 med fast tekst, uten Doppler-kall', async () => {
+  for (const args of [['--filter', S_REF], ['--filter', 'finnes-ikke'], []]) {
+    const w = synkVerden()
+    const r = await kjorMain(w, ['--register', 'r.json', '--modus', 'synk', '--utlost-av-endring', '--bare-id', ...args], { register: register([vaultMal('a'), authCaptchaMal()]) })
+    assert.equal(r.kode, 1, args.join(' '))
+    assert.match(r.feil, /--bare-id krever et filter som er en mål-id i registeret/)
+    assert.ok(!r.feil.includes(S_REF), 'filteret skal ikke ekkoes')
+    assert.deepEqual(w.skrivinger(), [])
+    assert.ok(!w.hva().includes('doppler'), w.hva().join(' '))
+  }
+  // Gyldig id kjører som vanlig.
+  const w = synkVerden()
+  const r = await kjorMain(w, ['--register', 'r.json', '--modus', 'synk', '--utlost-av-endring', '--bare-id', '--filter', 'catering-captcha'], { register: register([vaultMal('a'), authCaptchaMal()]) })
+  assert.equal(r.kode, 0, r.ut + r.feil)
+  assert.deepEqual(w.skrivinger(), ['authSkriv:security_captcha_secret'])
 })
 
 test('kjorSynk: mål som ikke rekker å starte innen totalbudsjettet får FEIL uten å kjøres', async () => {
@@ -1350,12 +1385,12 @@ test('kjorSynk: standard totalbudsjett er 15 minutter', async () => {
 
 const lesWf = (navn) => readFileSync(new URL(`../.github/workflows/${navn}`, import.meta.url), 'utf8')
 
-/** Henter run-blokka i steget «Kjør synk» (uten innrykk), så guarden kan kjøres som ekte bash. */
-function synkSteg() {
+/** Henter run-blokka i et steg (standard «Kjør synk», uten innrykk), så guarden kan kjøres som ekte bash. */
+function synkSteg(navn = 'Kjør synk') {
   const linjer = lesWf('doppler-synk.yml').split('\n')
-  const fra = linjer.findIndex((l) => l.trim() === '- name: Kjør synk')
+  const fra = linjer.findIndex((l) => l.trim() === `- name: ${navn}`)
   const run = linjer.findIndex((l, i) => i > fra && l.trim() === 'run: |')
-  assert.ok(fra > -1 && run > fra, 'fant ikke steget Kjør synk')
+  assert.ok(fra > -1 && run > fra, `fant ikke steget ${navn}`)
   const innrykk = linjer[run].indexOf('run') + 2
   const blokk = []
   for (const l of linjer.slice(run + 1)) {
@@ -1366,11 +1401,11 @@ function synkSteg() {
 }
 
 /** Kjører guarden med en falsk `node` som skriver ut argumentene, én per linje. */
-function kjorGuard(miljo) {
+function kjorGuard(miljo, steg = 'Kjør synk') {
   const dir = mkdtempSync(join(tmpdir(), 'doppler-synk-guard-'))
   writeFileSync(join(dir, 'node'), '#!/bin/sh\nprintf "%s\\n" "$@"\n')
   chmodSync(join(dir, 'node'), 0o755)
-  const r = spawnSync('bash', ['-c', synkSteg()], {
+  const r = spawnSync('bash', ['-c', synkSteg(steg)], {
     env: { PATH: `${dir}:/usr/bin:/bin`, REGISTER: 'reg.json', MODUS: 'synk', FILTER: '', UTLOST_AV_ENDRING: 'false', SKRIV_AUTH: 'false', ...miljo },
     encoding: 'utf8',
   })
@@ -1381,6 +1416,7 @@ test('doppler-synk.yml: skriv_auth krever filter og modus synk, og gir --utlost-
   let r = kjorGuard({ SKRIV_AUTH: 'true', FILTER: 'crm-captcha' })
   assert.equal(r.kode, 0, r.feil)
   assert.ok(r.args.includes('--utlost-av-endring'), r.args.join(' '))
+  assert.ok(r.args.includes('--bare-id'), 'skriv_auth skal bare treffe en mål-id')
   assert.deepEqual(r.args.slice(r.args.indexOf('--filter'), r.args.indexOf('--filter') + 2), ['--filter', 'crm-captcha'])
 
   r = kjorGuard({ SKRIV_AUTH: 'true', FILTER: '' })
@@ -1396,11 +1432,15 @@ test('doppler-synk.yml: skriv_auth krever filter og modus synk, og gir --utlost-
   assert.ok(!r.args.includes('--utlost-av-endring'))
   r = kjorGuard({ UTLOST_AV_ENDRING: 'true' })
   assert.ok(r.args.includes('--utlost-av-endring'))
+  assert.ok(!r.args.includes('--bare-id'), 'repository_dispatch kan fortsatt filtrere på ref')
 })
 
 test('doppler-synk.yml kjører motoren fra ci-workflows på ci-ref, registeret fra kalleren', () => {
   const wf = lesWf('doppler-synk.yml')
-  assert.match(wf, /\n {6}ci-ref:\n/)
+  assert.match(wf, /\n {6}ci-ref:\n {8}description: [^\n]+\n {8}type: string\n {8}required: true\n {6}\S/)
+  // Valideringen står før checkouten av ci-workflows, og ci-ref sendes via env.
+  assert.ok(wf.indexOf('- name: Valider ci-ref') > -1 && wf.indexOf('- name: Valider ci-ref') < wf.indexOf('repository: Framtidmedia-no/ci-workflows'))
+  assert.match(wf, /CI_REF: \$\{\{ inputs\.ci-ref \}\}/)
   assert.match(wf, /\n {6}skriv_auth:\n {8}description: [^\n]+\n {8}type: boolean\n {8}default: false\n/)
   assert.match(wf, /repository: Framtidmedia-no\/ci-workflows\n {10}ref: \$\{\{ inputs\.ci-ref \}\}\n {10}path: \.ci-workflows-doppler-synk\n/)
   // Begge checkouts uten lagret token.
@@ -1429,4 +1469,13 @@ test('selvtest sjekker Framtid-registeret, og registeret er gyldig', () => {
   const reg = fileURLToPath(new URL('../doppler-synk-framtid.json', import.meta.url))
   const r = spawnSync(process.execPath, [skript, reg], { encoding: 'utf8' })
   assert.equal(r.status, 0, r.stderr)
+})
+
+test('doppler-synk.yml: ci-ref må være en full commit-SHA', () => {
+  const sha = 'a'.repeat(40)
+  assert.equal(kjorGuard({ CI_REF: sha }, 'Valider ci-ref').kode, 0)
+  assert.equal(kjorGuard({ CI_REF: '0123456789abcdef0123456789abcdef01234567' }, 'Valider ci-ref').kode, 0)
+  for (const ref of ['main', '', 'A'.repeat(40), 'a'.repeat(39), 'a'.repeat(41), `${sha}\n`, 'refs/heads/main', `x${sha}`]) {
+    assert.equal(kjorGuard({ CI_REF: ref }, 'Valider ci-ref').kode, 1, JSON.stringify(ref))
+  }
 })

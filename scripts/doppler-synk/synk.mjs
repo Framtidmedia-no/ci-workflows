@@ -15,7 +15,8 @@
 // Alle utgående kall går gjennom `medVern` (tidsavbrudd + ingen omdirigering), satt på én gang i main.
 //
 // CLI: node scripts/doppler-synk/synk.mjs --register <fil> --modus synk|bare_verifiser
-//        [--filter <id|ref>] [--utlost-av-endring]
+//        [--filter <id|ref>] [--utlost-av-endring] [--bare-id]
+// --bare-id (settes av skriv_auth i workflowen): filteret må være en mål-id i registeret, aldri en ref.
 // Env: DOPPLER_TOKEN, SUPABASE_BOT_TOKEN, SLACK_WEBHOOK_URL, KUMA_PUSH_URL.
 import { readFile } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
@@ -86,18 +87,18 @@ function hindring(m, { modus, utlostAvEndring }) {
  * @param {{ instans: string, mal: object[] }} reg  Validert register
  * @param {{ modus: 'synk'|'bare_verifiser', filter?: string, utlostAvEndring: boolean,
  *           tokens: { doppler: string, supabase: string },
- *           totalMs?: number, naa?: () => number }} opts  totalMs: tidsbudsjett for hele kjøringen
+ *           totalMs?: number, naa?: () => number, bareId?: boolean }} opts  bareId: filteret treffer bare id  totalMs: tidsbudsjett for hele kjøringen
  *           (standard 15 min); naa: klokke i ms (standard Date.now, settes i tester)
  * @returns {Promise<Array<{ id: string, ref: string, mal: string, steg: 'hent'|'sammenlign'|'skriv'|'verifiser',
  *           status: 'lik'|'skrev'|'verifisert'|'FEIL', detalj: string }>>}
  */
 export async function kjorSynk(fetchFn, reg, opts) {
-  const { modus, filter, tokens } = opts ?? {}
+  const { modus, filter, tokens, bareId } = opts ?? {}
   if (!MODUSER.includes(modus)) throw new Error(`Ukjent modus (tillatt: ${MODUSER.join(', ')})`)
   if (typeof tokens?.doppler !== 'string' || tokens.doppler === '' || typeof tokens?.supabase !== 'string' || tokens.supabase === '') {
     throw new Error('Doppler- og Supabase-token må være satt')
   }
-  const valgt = reg.mal.filter((m) => !filter || m.id === filter || m.mal?.ref === filter)
+  const valgt = reg.mal.filter((m) => !filter || m.id === filter || (bareId !== true && m.mal?.ref === filter))
   // Vault først, så Auth (Auth-feil kan stenge innlogging, så den kjøres sist).
   const rekkefolge = [...valgt.filter((m) => m.mal?.type === 'vault'), ...valgt.filter((m) => m.mal?.type === 'auth')]
 
@@ -163,9 +164,10 @@ async function kjorAuth(fetchFn, m, verdi, ctx, grunn, tokens, settSteg) {
   const skriv = grunn === null
 
   // Captcha: feil secret stenger innlogging, så den bevises mot Turnstile før den skrives.
+  // Alltid captcha-verifisering her, uansett hva registeret sier (forsvar i dybden).
   if (skriv && felt === 'security_captcha_secret') {
     settSteg('verifiser')
-    const v = await verifiser(fetchFn, m, ctx)
+    const v = await verifiser(fetchFn, { ...m, verifiser: { type: 'captcha' } }, ctx)
     if (!v.ok) return { steg: 'verifiser', status: 'FEIL', detalj: `${v.detalj}; ikke skrevet` }
     settSteg('skriv')
     await authSkriv(fetchFn, tokens.supabase, ref, felt, verdi)
@@ -204,7 +206,7 @@ export async function hentRefs(fetchFn, supabaseToken) {
   return new Set(liste.map((p) => p?.ref ?? p?.id).filter((s) => typeof s === 'string' && GYLDIG_REF.test(s)))
 }
 
-const BRUK = 'Bruk: synk.mjs --register <fil> --modus synk|bare_verifiser [--filter <id|ref>] [--utlost-av-endring]'
+const BRUK = 'Bruk: synk.mjs --register <fil> --modus synk|bare_verifiser [--filter <id|ref>] [--utlost-av-endring] [--bare-id]'
 
 /**
  * CLI-inngang. Avhengigheter sendes inn for testing. Returnerer exit-koden.
@@ -231,6 +233,7 @@ export async function main(argv, deps = {}) {
         modus: { type: 'string' },
         filter: { type: 'string' },
         'utlost-av-endring': { type: 'boolean', default: false },
+        'bare-id': { type: 'boolean', default: false },
       },
       strict: true,
       allowPositionals: false,
@@ -281,12 +284,18 @@ export async function main(argv, deps = {}) {
       for (const f of validering.feil) skrivFeil(`- ${f}`)
       return await avbryt(steg)
     }
+    // Manuell Auth-skriving (skriv_auth) skal treffe nøyaktig ett navngitt mål, aldri alle mål på en ref.
+    if (args['bare-id'] && !reg.mal.some((m) => m.id === args.filter)) {
+      skrivFeil('--bare-id krever et filter som er en mål-id i registeret')
+      return 1
+    }
     steg = 'kjør mål'
 
     const resultater = await kjorSynk(vernet, reg, {
       modus: args.modus,
       filter: args.filter,
       utlostAvEndring: args['utlost-av-endring'],
+      bareId: args['bare-id'],
       tokens: { doppler: env.DOPPLER_TOKEN, supabase: env.SUPABASE_BOT_TOKEN },
     })
     if (args.filter && resultater.length === 0) {

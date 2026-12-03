@@ -3,14 +3,15 @@
 # Secrets lagres bare i environment `doppler-synk`, som er begrenset til `main`, aldri på repo- eller org-nivå.
 # Den kalte jobben har `environment`, så `secrets.*` hentes derfra. De sendes til steget bare via env:, aldri via uttrykk i run:.
 # Motoren hentes alltid fra Framtidmedia-no/ci-workflows på `ci-ref` (aldri fra kallerens repo); registeret
-# ligger i kallerens checkout.
+# ligger i kallerens checkout. `ci-ref` er påkrevd og må være en full commit-SHA (40 hex-tegn), så en
+# kaller aldri kjører prod-skrivende kode fra en flyttbar branch som main.
 #
 # Kall fra et repo:
 #   jobs:
 #     synk:
 #       uses: Framtidmedia-no/ci-workflows/.github/workflows/doppler-synk.yml@<sha>
 #       with:
-#         ci-ref: <samme sha>
+#         ci-ref: <samme sha, 40 tegn>
 #         register: <registerfil>.json
 name: Doppler-synk
 
@@ -18,9 +19,9 @@ on:
   workflow_call:
     inputs:
       ci-ref:
-        description: Ref i ci-workflows som motoren (scripts/doppler-synk) hentes fra (bruk samme SHA som i uses)
+        description: Full commit-SHA i ci-workflows som motoren (scripts/doppler-synk) hentes fra (samme SHA som i uses)
         type: string
-        default: main
+        required: true
       register:
         description: Sti til registerfila (JSON) i kallerens repo
         type: string
@@ -61,6 +62,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Valider ci-ref
+        env:
+          CI_REF: ${{ inputs.ci-ref }}
+        run: |
+          if [[ ! "$CI_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "ci-ref må være en full commit-SHA (40 hex-tegn)" >&2
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: Framtidmedia-no/ci-workflows
@@ -95,4 +104,6 @@ jobs:
           args=(--register "$REGISTER" --modus "$MODUS")
           if [ -n "$FILTER" ]; then args+=(--filter "$FILTER"); fi
           if [ "$UTLOST_AV_ENDRING" = "true" ] || [ "$SKRIV_AUTH" = "true" ]; then args+=(--utlost-av-endring); fi
+          # skriv_auth: filteret må være en mål-id, ikke en ref (ellers kunne alle Auth-mål på en ref skrives).
+          if [ "$SKRIV_AUTH" = "true" ]; then args+=(--bare-id); fi
           node .ci-workflows-doppler-synk/scripts/doppler-synk/synk.mjs "${args[@]}"
