@@ -8,6 +8,7 @@ import { parseDopplerRef, validerRegister } from '../scripts/doppler-synk/regist
 import { hentVerdi, prefiks } from '../scripts/doppler-synk/doppler.mjs'
 import { vaultLik, vaultSkriv } from '../scripts/doppler-synk/vault.mjs'
 import { authSkriv } from '../scripts/doppler-synk/auth.mjs'
+import { verifiser } from '../scripts/doppler-synk/verifiser.mjs'
 
 // ---------- register og validering ----------
 
@@ -402,4 +403,249 @@ test('authSkriv feiler uten å lekke når fetch selv kaster', async () => {
       return true
     },
   )
+})
+
+// ---------- Verifiseringer ----------
+
+const V_REF = 'abcdefghijklmnopqrst'
+const V_VERDI = 'FALSK-VERIFISER-VERDI-777'
+const V_SERVICE_ROLE = 'FALSK-SERVICE-ROLE-888'
+const V_RESEND = 'FALSK-RESEND-NOKKEL-999'
+const V_BRUKER_ID = '11111111-2222-3333-4444-555555555555'
+const HEMMELIGE = [V_VERDI, V_SERVICE_ROLE, V_RESEND, TOKEN]
+
+/** Sjekker at detalj ikke inneholder noen av de falske hemmelighetene. */
+function utenLekkasje(r) {
+  for (const h of HEMMELIGE) assert.ok(!r.detalj.includes(h), `detalj lekker ${h}`)
+}
+
+/** Falsk klokke: sov flytter tiden fram i stedet for å vente. */
+function falskKlokke() {
+  let t = 1_700_000_000_000
+  return { naa: () => t, sov: async (ms) => { t += ms } }
+}
+
+const httpMal = (forvent, bearer = false) => ({
+  id: 'crm-webhook',
+  mal: { type: 'vault', ref: V_REF, navn: 'webhook' },
+  verifiser: { type: 'http', url: 'https://eksempel.test/api/ping', forvent, bearer_fra_vault: bearer },
+})
+
+test('http ok ved 200', async () => {
+  const kall = []
+  const fn = async (url, init) => {
+    kall.push({ url, init })
+    return { ok: true, status: 200, text: async () => V_VERDI }
+  }
+  const r = await verifiser(fn, httpMal([200], true), { verdi: V_VERDI, dopplerToken: TOKEN })
+  assert.equal(r.ok, true)
+  assert.match(r.detalj, /200/)
+  assert.equal(kall[0].url, 'https://eksempel.test/api/ping')
+  assert.equal(kall[0].init.headers.Authorization, `Bearer ${V_VERDI}`)
+  utenLekkasje(r)
+})
+
+test('http sender ikke Bearer uten bearer_fra_vault', async () => {
+  const kall = []
+  const fn = async (url, init) => {
+    kall.push({ url, init })
+    return { ok: true, status: 200 }
+  }
+  await verifiser(fn, httpMal([200]), { verdi: V_VERDI, dopplerToken: TOKEN })
+  assert.equal(kall[0].init.headers?.Authorization, undefined)
+})
+
+test('http feiler ved 401 selv om 401 står i forvent', async () => {
+  const fn = async () => ({ ok: false, status: 401 })
+  const r = await verifiser(fn, httpMal([200, 401], true), { verdi: V_VERDI, dopplerToken: TOKEN })
+  assert.equal(r.ok, false)
+  assert.match(r.detalj, /401/)
+  utenLekkasje(r)
+})
+
+test('http feiler ved status utenfor forvent og når fetch kaster', async () => {
+  const r1 = await verifiser(async () => ({ ok: false, status: 500 }), httpMal([200]), { verdi: V_VERDI, dopplerToken: TOKEN })
+  assert.equal(r1.ok, false)
+  assert.match(r1.detalj, /500/)
+  const r2 = await verifiser(
+    async () => {
+      throw new Error(`nett nede ${V_VERDI}`)
+    },
+    httpMal([200], true),
+    { verdi: V_VERDI, dopplerToken: TOKEN },
+  )
+  assert.equal(r2.ok, false)
+  utenLekkasje(r2)
+})
+
+const authEpostMal = {
+  id: 'catering-smtp',
+  mal: { type: 'auth', ref: V_REF, felt: 'smtp_pass' },
+  verifiser: { type: 'auth-epost', service_role: 'gr-catering/prd/SERVICE_ROLE', resend: 'gr-catering/prd/RESEND_KEY' },
+}
+
+/**
+ * Fake fetch for auth-epost. `resendSvar(adresse, n)` gir last_event for n-te poll (null = ikke funnet ennå).
+ * `invite`/`slett` gir status for de to Supabase-kallene.
+ */
+function authEpostFetch({ resendSvar, invite = 200, slett = 200 }) {
+  const kall = []
+  let adresse
+  let polls = 0
+  const fn = async (url, init = {}) => {
+    kall.push({ url, init })
+    const u = new URL(url)
+    if (u.hostname === 'api.doppler.com') {
+      const navn = u.searchParams.get('name')
+      const verdi = navn === 'SERVICE_ROLE' ? V_SERVICE_ROLE : V_RESEND
+      return { ok: true, status: 200, json: async () => ({ secret: { value: { computed: verdi } } }) }
+    }
+    if (u.pathname === '/auth/v1/invite') {
+      adresse = JSON.parse(init.body).email
+      // Supabase gir bare bruker-id ved suksess; feilsvar har kode og melding.
+      const svar = invite < 300 ? { id: V_BRUKER_ID, email: adresse } : { code: invite, msg: 'feil' }
+      return { ok: invite < 300, status: invite, json: async () => svar }
+    }
+    if (u.pathname.startsWith('/auth/v1/admin/users/')) {
+      return { ok: slett < 300, status: slett, json: async () => ({}) }
+    }
+    if (u.hostname === 'api.resend.com') {
+      polls += 1
+      const ev = resendSvar(adresse, polls)
+      const data = [{ id: 'annen', to: ['noen@eksempel.test'], last_event: 'delivered' }]
+      if (ev) data.push({ id: 'e-1', to: [adresse], last_event: ev, html: V_VERDI })
+      return { ok: true, status: 200, json: async () => ({ data }) }
+    }
+    throw new Error(`uventet url ${url}`)
+  }
+  return { fn, kall, adresse: () => adresse }
+}
+
+const authCtx = (klokke, venteMs) => ({
+  verdi: V_VERDI,
+  dopplerToken: TOKEN,
+  venteMs,
+  intervallMs: 5,
+  naa: klokke.naa,
+  sov: klokke.sov,
+})
+
+test('auth-epost ok når Resend sier delivered', async () => {
+  const f = authEpostFetch({ resendSvar: (_a, n) => (n < 3 ? (n === 1 ? null : 'sent') : 'delivered') })
+  const r = await verifiser(f.fn, authEpostMal, authCtx(falskKlokke()))
+  assert.equal(r.ok, true, r.detalj)
+  assert.match(f.adresse(), /^delivered\+synk-catering-smtp-\d+@resend\.dev$/)
+
+  const invite = f.kall.find((k) => k.url === `https://${V_REF}.supabase.co/auth/v1/invite`)
+  assert.equal(invite.init.method, 'POST')
+  assert.equal(invite.init.headers.apikey, V_SERVICE_ROLE)
+  assert.equal(invite.init.headers.Authorization, `Bearer ${V_SERVICE_ROLE}`)
+
+  const resend = f.kall.find((k) => k.url.startsWith('https://api.resend.com/emails'))
+  assert.equal(resend.init.headers.Authorization, `Bearer ${V_RESEND}`)
+
+  const slett = f.kall.filter((k) => k.init.method === 'DELETE')
+  assert.equal(slett.length, 1)
+  assert.equal(slett[0].url, `https://${V_REF}.supabase.co/auth/v1/admin/users/${V_BRUKER_ID}`)
+  assert.equal(slett[0].init.headers.Authorization, `Bearer ${V_SERVICE_ROLE}`)
+  utenLekkasje(r)
+})
+
+test('auth-epost feiler ved bounced', async () => {
+  const f = authEpostFetch({ resendSvar: () => 'bounced' })
+  const r = await verifiser(f.fn, authEpostMal, authCtx(falskKlokke()))
+  assert.equal(r.ok, false)
+  assert.match(r.detalj, /bounced/)
+  utenLekkasje(r)
+})
+
+test('auth-epost feiler ved tidsavbrudd', async () => {
+  const f = authEpostFetch({ resendSvar: () => 'sent' })
+  const r = await verifiser(f.fn, authEpostMal, authCtx(falskKlokke(), 50))
+  assert.equal(r.ok, false)
+  assert.match(r.detalj, /50 ms/)
+  // Med 5 ms intervall og 50 ms frist blir det et endelig antall polls, ikke heng.
+  const polls = f.kall.filter((k) => k.url.startsWith('https://api.resend.com')).length
+  assert.ok(polls >= 2 && polls <= 12, `polls: ${polls}`)
+  utenLekkasje(r)
+})
+
+test('auth-epost sletter testbruker også ved feil', async () => {
+  for (const resendSvar of [() => 'bounced', () => null]) {
+    const f = authEpostFetch({ resendSvar })
+    const r = await verifiser(f.fn, authEpostMal, authCtx(falskKlokke(), 50))
+    assert.equal(r.ok, false)
+    const slett = f.kall.filter((k) => k.init.method === 'DELETE')
+    assert.equal(slett.length, 1)
+    assert.ok(slett[0].url.endsWith(`/auth/v1/admin/users/${V_BRUKER_ID}`))
+  }
+  // Resend-kallet kaster: slettingen skjer likevel.
+  const f = authEpostFetch({ resendSvar: () => 'sent' })
+  const kastende = async (url, init) => {
+    if (url.startsWith('https://api.resend.com')) throw new Error(`nett ${V_RESEND}`)
+    return f.fn(url, init)
+  }
+  const r = await verifiser(kastende, authEpostMal, authCtx(falskKlokke(), 50))
+  assert.equal(r.ok, false)
+  assert.equal(f.kall.filter((k) => k.init.method === 'DELETE').length, 1)
+  utenLekkasje(r)
+})
+
+test('auth-epost sletter ikke når invite feiler, og feiler når sletting feiler', async () => {
+  const f1 = authEpostFetch({ resendSvar: () => 'delivered', invite: 422 })
+  const r1 = await verifiser(f1.fn, authEpostMal, authCtx(falskKlokke()))
+  assert.equal(r1.ok, false)
+  assert.match(r1.detalj, /422/)
+  assert.equal(f1.kall.filter((k) => k.init.method === 'DELETE').length, 0)
+  utenLekkasje(r1)
+
+  const f2 = authEpostFetch({ resendSvar: () => 'delivered', slett: 500 })
+  const r2 = await verifiser(f2.fn, authEpostMal, authCtx(falskKlokke()))
+  assert.equal(r2.ok, false)
+  assert.match(r2.detalj, /ikke slettet/)
+  utenLekkasje(r2)
+})
+
+const captchaMal = { id: 'catering-captcha', mal: { type: 'auth', ref: V_REF, felt: 'security_captcha_secret' }, verifiser: { type: 'captcha' } }
+
+function captchaFetch(koder, status = 200) {
+  const kall = []
+  const fn = async (url, init) => {
+    kall.push({ url, init })
+    return { ok: status < 300, status, json: async () => ({ success: false, 'error-codes': koder }) }
+  }
+  return { fn, kall }
+}
+
+test('captcha ok ved invalid-input-response', async () => {
+  const { fn, kall } = captchaFetch(['invalid-input-response'])
+  const r = await verifiser(fn, captchaMal, { verdi: V_VERDI, dopplerToken: TOKEN })
+  assert.equal(r.ok, true, r.detalj)
+  assert.equal(kall[0].url, 'https://challenges.cloudflare.com/turnstile/v0/siteverify')
+  assert.equal(kall[0].init.method, 'POST')
+  const body = new URLSearchParams(kall[0].init.body.toString())
+  assert.equal(body.get('secret'), V_VERDI)
+  assert.equal(body.get('response'), 'ugyldig')
+  utenLekkasje(r)
+})
+
+test('captcha feiler ved invalid-input-secret', async () => {
+  const { fn } = captchaFetch(['invalid-input-secret', 'invalid-input-response'])
+  const r = await verifiser(fn, captchaMal, { verdi: V_VERDI, dopplerToken: TOKEN })
+  assert.equal(r.ok, false)
+  assert.match(r.detalj, /invalid-input-secret/)
+  utenLekkasje(r)
+})
+
+test('captcha feiler ved ugyldig JSON uten å lekke', async () => {
+  const fn = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => {
+      throw new SyntaxError(`Unexpected token in ${V_VERDI}`)
+    },
+  })
+  const r = await verifiser(fn, captchaMal, { verdi: V_VERDI, dopplerToken: TOKEN })
+  assert.equal(r.ok, false)
+  utenLekkasje(r)
 })
