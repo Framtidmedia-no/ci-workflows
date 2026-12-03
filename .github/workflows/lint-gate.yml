@@ -24,6 +24,8 @@
 # ligger; ESLint og typecheck kjører fra katalogen, og Port 1 teller bare
 # endrede filer under den.
 #
+# Aikido Safe Chain (input `safe-chain`, standard på) står foran install og stopper malware, se README.
+#
 # Pakkebehandler oppdages fra lockfila. Repoer uten eslint i node_modules
 # hopper over begge portene med en notice i stedet for å feile.
 name: Lint-port
@@ -66,6 +68,19 @@ on:
         description: 'FRA-2060: hopp over porten (fra tree-gronn.yml, output hopp-tung). Jobben blir «skipped» og beholder sjekknavnet, og ingen runner-jobb startes.'
         type: boolean
         default: false
+      safe-chain:
+        description: >-
+          Aikido Safe Chain foran npm/pnpm/yarn: install stopper på kjent malware og på pakkeversjoner
+          yngre enn 48 timer. Standard på. Sett false bare midlertidig (f.eks. Aikido eller GitHub nede).
+        type: boolean
+        default: true
+
+env:
+  # Aikido Safe Chain (erstatter Socket sitt malware-vern). Låst versjon og sjekksum for install-skriptet fra
+  # releasen; skriptet har sjekksummene for binærene bakt inn og verifiserer dem selv. Målt 03.12.2026.
+  # Samme verdier i sentry-agent.yml (tests/safe-chain.test.sh sjekker at de er like).
+  SAFECHAIN_VERSION: '1.5.30'
+  SAFECHAIN_INSTALLER_SHA256: 'c2e65ef2ae0d51cd120866297089dde88a148a0e8a4816a111c43bd60ab8293d'
 
 jobs:
   # FRA-947: egne runnere først, GitHub sine når de er opptatt. Kallende jobb må ha `actions: read`
@@ -136,9 +151,54 @@ jobs:
           node-version: ${{ inputs.node-version }}
           cache: ${{ steps.pm.outputs.pm }}
 
+      # Etter setup-node og pnpm/action-setup: GITHUB_PATH legges foran PATH i rekkefølge, så shimsene må
+      # legges til sist for å vinne over pakkebehandlerne. Gjelder også base-installen i port 2.
+      - name: Aikido Safe Chain (malware-sperre ved install)
+        if: inputs.safe-chain
+        shell: bash
+        run: |
+          # >>> safe-chain
+          set -euo pipefail
+          mappe="$RUNNER_TEMP/safe-chain"
+          inst="$RUNNER_TEMP/install-safe-chain.sh"
+          url="https://github.com/AikidoSec/safe-chain/releases/download/${SAFECHAIN_VERSION}/install-safe-chain.sh"
+          if ! curl -fsSL --retry 3 --retry-delay 2 --max-time 120 -o "$inst" "$url"; then
+            echo "::error::Kunne ikke laste ned Safe Chain ${SAFECHAIN_VERSION}. Install kjøres ikke ubeskyttet. Prøv igjen, eller sett safe-chain: false midlertidig."
+            exit 1
+          fi
+          if command -v sha256sum >/dev/null; then sjekk() { sha256sum -c -; }; else sjekk() { shasum -a 256 -c -; }; fi
+          if ! echo "${SAFECHAIN_INSTALLER_SHA256}  $inst" | sjekk; then
+            echo "::error::Sjekksummen for Safe Chain-installeren stemmer ikke. Stopper i stedet for å kjøre et uverifisert skript."
+            exit 1
+          fi
+          # Egen mappe per jobb: på egne runnere (ikke ephemeral) ville en gammel installasjon i $HOME gjort at
+          # skriptet avsluttet før setup-ci, og da havner shimsene aldri i GITHUB_PATH.
+          rm -rf "$mappe"
+          sh "$inst" --ci --install-dir "$mappe"
+          rm -f "$inst"
+          # setup-ci gir bare en advarsel når noe går galt. Uten shims i PATH ville install gått ubeskyttet.
+          for pm in npm npx pnpm yarn; do
+            [ -x "$mappe/shims/$pm" ] || { echo "::error::Safe Chain laget ingen shim for $pm."; exit 1; }
+          done
+          grep -qxF "$mappe/shims" "$GITHUB_PATH" || { echo "::error::Safe Chain la ikke shimsene i GITHUB_PATH."; exit 1; }
+          echo "Safe Chain ${SAFECHAIN_VERSION} er aktiv: npm, npx, pnpm og yarn går via $mappe/shims."
+          # <<< safe-chain
+
       - name: Installer avhengigheter
         shell: bash
-        run: ${{ steps.pm.outputs.install }}
+        env:
+          INSTALL: ${{ steps.pm.outputs.install }}
+          PM: ${{ steps.pm.outputs.pm }}
+          SAFE_CHAIN_PAA: ${{ inputs.safe-chain }}
+        run: |
+          if [ "$SAFE_CHAIN_PAA" = "true" ]; then
+            faktisk="$(command -v "$PM" || true)"
+            case "$faktisk" in
+              "$RUNNER_TEMP/safe-chain/shims/"*) echo "$PM går via Safe Chain ($faktisk)." ;;
+              *) echo "::error::$PM peker på '$faktisk', ikke Safe Chain-shimen. Install stoppes i stedet for å kjøre ubeskyttet."; exit 1 ;;
+            esac
+          fi
+          $INSTALL
 
       - name: Finnes ESLint?
         id: eslint

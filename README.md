@@ -42,6 +42,36 @@ Valgfrie `with:`-inputs: `maks-advarsler` (default tom = av), `node-version` (de
 Pakkebehandler oppdages fra lockfila. Repoer uten ESLint installert får en notice og porten hopper over.
 Krasjer ESLint på PR-en (ugyldig config, manglende plugin) feiler porten — det er en reell feil.
 
+### Aikido Safe Chain — malware-sperre ved install (`safe-chain`, standard på)
+
+`lint-gate.yml` og `sentry-agent.yml` (jobbene `fiks` og `bevis`) installerer
+[Aikido Safe Chain](https://github.com/AikidoSec/safe-chain) før `pnpm install`/`npm ci`/`yarn install`. Det erstatter
+Socket sitt malware-vern, sammen med Renovate sin `minimumReleaseAge: 3 days`.
+
+- **Hva det gjør:** `npm`, `npx`, `pnpm` og `yarn` går via en lokal proxy som sjekker hver pakke (også transitive) mot
+  Aikidos malware-liste. Treff stopper installen (block, ikke prompt) og jobben blir rød. I tillegg stoppes
+  pakkeversjoner som er **yngre enn 48 timer**, også når de står i lockfila.
+- **Låst:** eksakt versjon (`SAFECHAIN_VERSION`) og sjekksum for install-skriptet (`SAFECHAIN_INSTALLER_SHA256`) står
+  øverst i begge workflowene. Skriptet verifiserer binæren mot sjekksummer bakt inn i releasen. Ingen ny action:
+  bare `run`-steg, så org-allowlisten for Actions er uendret.
+- **Rekkefølge:** steget ligger etter `setup-node`/`pnpm/action-setup`, fordi `GITHUB_PATH` legges foran PATH i
+  rekkefølge. Install-steget i lint-gate sjekker at pakkebehandleren faktisk er Safe Chain-shimen og stopper ellers.
+- **Egne runnere:** installeres i `$RUNNER_TEMP/safe-chain` (ryddes per jobb), ikke i `$HOME`, så en gammel
+  installasjon på en ikke-ephemeral runner aldri gjør at shimsene mangler i PATH.
+- **Feil i nedlasting eller sjekksum gir rød jobb**, aldri en ubeskyttet install.
+- **Slå av midlertidig** (f.eks. når GitHub-releases eller Aikido er nede):
+
+  ```yaml
+      uses: Framtidmedia-no/ci-workflows/.github/workflows/lint-gate.yml@<sha>
+      with:
+        safe-chain: false
+  ```
+
+- **Bevis:** jobben `safe-chain` i `selvtest.yml` (`tests/safe-chain.test.sh`) kjører steget og viser at Aikidos
+  testpakke `safe-chain-test` stoppes for både npm og pnpm, mens en vanlig pakke installeres.
+- **Ny versjon:** hent sjekksummen for `install-safe-chain.sh` fra Safe Chain-README-en for releasen, oppdater begge
+  workflowene (testen feiler hvis de er ulike) og la selvtesten bevise at blokkeringen fortsatt virker.
+
 ## sikkerhet.yml — hemmeligheter og avhengighetsvarsler (FRA-1753)
 
 Basis-nivået i sikkerhetsstandarden. Tre jobber:
