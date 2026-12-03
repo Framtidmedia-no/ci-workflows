@@ -143,6 +143,27 @@ test('hentVerdi kaster når svaret mangler computed-verdi', async () => {
   await assert.rejects(() => hentVerdi(fakeFetch, TOKEN, 'a/b/C'), /mangler/)
 })
 
+test('hentVerdi lekker ikke svartekst når JSON er ugyldig', async () => {
+  const FALSK_VERDI = 'FALSK-HEMMELIGHET-12345'
+  const fakeFetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => {
+      throw new SyntaxError(`Unexpected token ${FALSK_VERDI} in JSON at position 0`)
+    },
+  })
+  await assert.rejects(
+    () => hentVerdi(fakeFetch, TOKEN, 'a/b/C'),
+    (e) => {
+      assert.ok(!e.message.includes(FALSK_VERDI))
+      assert.ok(!e.message.includes(TOKEN))
+      assert.equal(e.message, 'Doppler-svaret var ikke gyldig JSON for a/b/C')
+      assert.equal(e.cause, undefined)
+      return true
+    },
+  )
+})
+
 test('prefiks gir 8 hex-tegn', () => {
   const p = prefiks('hemmelig')
   assert.match(p, /^[0-9a-f]{8}$/)

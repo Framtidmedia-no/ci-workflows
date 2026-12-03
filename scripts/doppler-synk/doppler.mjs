@@ -26,7 +26,13 @@ export async function hentVerdi(fetchFn, token, ref) {
   // Svarteksten leses ikke inn i meldingen: den kan ekko token eller verdi.
   if (!res.ok) throw new Error(`Doppler svarte ${res.status} for ${ref}`)
 
-  const body = await res.json()
+  // Ugyldig JSON: SyntaxError kan sitere svarteksten (og dermed verdien), så den kastes ikke videre.
+  let body
+  try {
+    body = await res.json()
+  } catch {
+    throw new Error(`Doppler-svaret var ikke gyldig JSON for ${ref}`)
+  }
   const verdi = body?.secret?.value?.computed
   if (typeof verdi !== 'string') throw new Error(`Doppler-svaret mangler computed-verdi for ${ref}`)
   return verdi
