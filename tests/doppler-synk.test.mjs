@@ -2,9 +2,11 @@
 // Kjøres med: node --test tests/doppler-synk.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 
 import { parseDopplerRef, validerRegister } from '../scripts/doppler-synk/register.mjs'
 import { hentVerdi, prefiks } from '../scripts/doppler-synk/doppler.mjs'
+import { byggSkriveSql, vaultLik, vaultSkriv } from '../scripts/doppler-synk/vault.mjs'
 
 // ---------- register og validering ----------
 
@@ -171,4 +173,152 @@ test('prefiks gir 8 hex-tegn', () => {
   assert.notEqual(p, prefiks('hemmelig2'))
   // sha256("abc") starter med ba7816bf
   assert.equal(prefiks('abc'), 'ba7816bf')
+})
+
+// ---------- Vault-mål ----------
+
+const VAULT_REF = 'abcdefghijklmnopqrst'
+const FALSK_VAULT_VERDI = 'FALSK-VAULT-HEMMELIGHET-987'
+const QUERY_URL = `https://api.supabase.com/v1/projects/${VAULT_REF}/database/query`
+
+/** Fake fetch som logger kall og svarer med `svar(sql, nr)` → { status, rader }. */
+function vaultFetch(svar) {
+  const kall = []
+  const fn = async (url, init) => {
+    const body = init?.body ?? ''
+    const sql = JSON.parse(body).query
+    kall.push({ url, init, body, sql })
+    const { status = 201, rader = [] } = svar(sql, kall.length)
+    const tekst = status >= 400 ? `ERROR: syntax error i ${sql}` : JSON.stringify(rader)
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => (status >= 400 ? { message: tekst } : rader),
+      text: async () => tekst,
+    }
+  }
+  return { fn, kall }
+}
+
+test('vaultLik sender bare hash, aldri verdien', async () => {
+  const { fn, kall } = vaultFetch(() => ({ rader: [{ lik: true }] }))
+  const r = await vaultLik(fn, TOKEN, VAULT_REF, 'webhook_secret', FALSK_VAULT_VERDI)
+  assert.equal(r, 'lik')
+  assert.equal(kall.length, 1)
+  assert.equal(kall[0].url, QUERY_URL)
+  assert.equal(kall[0].init.method, 'POST')
+  assert.equal(kall[0].init.headers.Authorization, `Bearer ${TOKEN}`)
+  assert.ok(!kall[0].body.includes(FALSK_VAULT_VERDI))
+  const hash = createHash('sha256').update(FALSK_VAULT_VERDI).digest('hex')
+  assert.ok(kall[0].sql.includes(hash))
+  assert.ok(kall[0].sql.includes("'webhook_secret'"))
+})
+
+test('vaultLik skiller lik, ulik og mangler', async () => {
+  assert.equal(await vaultLik(vaultFetch(() => ({ rader: [{ lik: false }] })).fn, TOKEN, VAULT_REF, 'x', 'v'), 'ulik')
+  assert.equal(await vaultLik(vaultFetch(() => ({ rader: [] })).fn, TOKEN, VAULT_REF, 'x', 'v'), 'mangler')
+  // NULL-verdi i Vault gir lik = null: regnes som ulik, ikke lik.
+  assert.equal(await vaultLik(vaultFetch(() => ({ rader: [{ lik: null }] })).fn, TOKEN, VAULT_REF, 'x', 'v'), 'ulik')
+})
+
+test('vaultLik og vaultSkriv avviser ugyldig navn før kall', async () => {
+  const { fn, kall } = vaultFetch(() => ({ rader: [] }))
+  await assert.rejects(() => vaultLik(fn, TOKEN, VAULT_REF, "x'; drop table y; --", 'v'))
+  await assert.rejects(() => vaultSkriv(fn, TOKEN, VAULT_REF, 'Stor_Bokstav', 'v'))
+  await assert.rejects(() => vaultSkriv(fn, TOKEN, VAULT_REF, '', 'v'))
+  assert.equal(kall.length, 0)
+})
+
+test('vaultLik kaster uten svartekst ved feilstatus og ugyldig JSON', async () => {
+  const { fn } = vaultFetch(() => ({ status: 500 }))
+  await assert.rejects(
+    () => vaultLik(fn, TOKEN, VAULT_REF, 'webhook_secret', FALSK_VAULT_VERDI),
+    (e) => {
+      assert.ok(e.message.includes('500'))
+      assert.ok(e.message.includes(VAULT_REF))
+      assert.ok(e.message.includes('webhook_secret'))
+      assert.ok(!e.message.includes('syntax error'))
+      assert.ok(!e.message.includes(TOKEN))
+      return true
+    },
+  )
+  const ugyldig = async () => ({
+    ok: true,
+    status: 201,
+    json: async () => {
+      throw new SyntaxError(`Unexpected token ${FALSK_VAULT_VERDI}`)
+    },
+  })
+  await assert.rejects(
+    () => vaultLik(ugyldig, TOKEN, VAULT_REF, 'webhook_secret', FALSK_VAULT_VERDI),
+    (e) => {
+      assert.ok(!e.message.includes(FALSK_VAULT_VERDI))
+      assert.equal(e.cause, undefined)
+      return true
+    },
+  )
+})
+
+test('vaultSkriv kaster uten verdi i meldingen', async () => {
+  // Første kall (finnes navnet?) svarer ok, skrivingen svarer 400 med spørringen ekkoet tilbake.
+  const { fn, kall } = vaultFetch((_sql, nr) => (nr === 1 ? { rader: [{ id: '00000000-0000-0000-0000-000000000001' }] } : { status: 400 }))
+  await assert.rejects(
+    () => vaultSkriv(fn, TOKEN, VAULT_REF, 'webhook_secret', FALSK_VAULT_VERDI),
+    (e) => {
+      assert.ok(!e.message.includes(FALSK_VAULT_VERDI))
+      assert.ok(!e.message.includes(TOKEN))
+      assert.ok(e.message.includes('400'))
+      assert.ok(e.message.includes(VAULT_REF))
+      assert.ok(e.message.includes('webhook_secret'))
+      assert.equal(e.cause, undefined)
+      return true
+    },
+  )
+  // Verdien ble faktisk sendt i skrivekallet, så testen beviser at ekkoet ble holdt ute.
+  assert.ok(kall[1].sql.includes(FALSK_VAULT_VERDI))
+})
+
+test('vaultSkriv avviser tom verdi', async () => {
+  const { fn, kall } = vaultFetch(() => ({ rader: [] }))
+  await assert.rejects(() => vaultSkriv(fn, TOKEN, VAULT_REF, 'webhook_secret', ''))
+  await assert.rejects(() => vaultSkriv(fn, TOKEN, VAULT_REF, 'webhook_secret', undefined))
+  assert.equal(kall.length, 0)
+})
+
+test('vaultSkriv avviser verdi som inneholder taggen', async () => {
+  // Taggen er tilfeldig per kall, så sperren testes via hjelperen med fast tag.
+  const tag = '$vs0123456789ab$'
+  assert.throws(() => byggSkriveSql('webhook_secret', `før${tag}etter`, false, tag), (e) => {
+    assert.ok(!e.message.includes('før'))
+    assert.ok(e.message.includes('webhook_secret'))
+    return true
+  })
+  // Selve vaultSkriv bruker ny tag per kall.
+  const { fn, kall } = vaultFetch((_sql, nr) => (nr === 1 ? { rader: [] } : { rader: [] }))
+  await vaultSkriv(fn, TOKEN, VAULT_REF, 'a', 'v1')
+  await vaultSkriv(fn, TOKEN, VAULT_REF, 'a', 'v2')
+  const tagger = kall.filter((k) => k.sql.includes('create_secret')).map((k) => k.sql.match(/\$vs[0-9a-f]{12}\$/)?.[0])
+  assert.equal(tagger.length, 2)
+  assert.ok(tagger.every(Boolean))
+  assert.notEqual(tagger[0], tagger[1])
+})
+
+test('vaultSkriv bruker create_secret når mangler', async () => {
+  const { fn, kall } = vaultFetch((_sql, nr) => (nr === 1 ? { rader: [] } : { rader: [{ create_secret: 'uuid' }] }))
+  await vaultSkriv(fn, TOKEN, VAULT_REF, 'webhook_secret', FALSK_VAULT_VERDI)
+  assert.equal(kall.length, 2)
+  assert.ok(!kall[0].sql.includes(FALSK_VAULT_VERDI))
+  assert.ok(kall[1].sql.includes('vault.create_secret('))
+  assert.ok(!kall[1].sql.includes('update_secret'))
+  assert.match(kall[1].sql, /\$vs[0-9a-f]{12}\$FALSK-VAULT-HEMMELIGHET-987\$vs[0-9a-f]{12}\$/)
+  assert.ok(kall[1].sql.includes("'webhook_secret'"))
+})
+
+test('vaultSkriv bruker update_secret når navnet finnes', async () => {
+  const { fn, kall } = vaultFetch((_sql, nr) => (nr === 1 ? { rader: [{ id: '00000000-0000-0000-0000-000000000001' }] } : { rader: [] }))
+  await vaultSkriv(fn, TOKEN, VAULT_REF, 'webhook_secret', FALSK_VAULT_VERDI)
+  assert.equal(kall.length, 2)
+  assert.ok(kall[1].sql.includes('vault.update_secret('))
+  assert.ok(!kall[1].sql.includes('create_secret'))
+  assert.ok(kall[1].sql.includes("name = 'webhook_secret'"))
 })
