@@ -24,6 +24,12 @@ on:
         description: Skriv Auth-målet i filter (første påkobling; krever filter og modus synk)
         type: boolean
         default: false
+      utlost_av_endring:
+        description: Satt av Doppler-webhooken (kjøringen behandles som en Doppler-endring). Ikke for manuell bruk.
+        type: boolean
+        default: false
+  # Doppler-webhooken kaller workflow_dispatch med et finkornet token som bare har Actions RW på dette repoet.
+  # repository_dispatch beholdes for bakoverkompatibilitet, men krever Contents-skrivetilgang og brukes ikke av webhooken.
   repository_dispatch:
     types: [doppler-endret]
 
@@ -49,7 +55,7 @@ jobs:
       register: doppler-synk-framtid.json
       modus: ${{ github.event_name == 'workflow_dispatch' && inputs.modus || 'synk' }}
       filter: ${{ github.event_name == 'workflow_dispatch' && inputs.filter || '' }}
-      utlost_av_endring: ${{ github.event_name == 'repository_dispatch' }}
+      utlost_av_endring: ${{ github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && inputs.utlost_av_endring) }}
       skriv_auth: ${{ github.event_name == 'workflow_dispatch' && inputs.skriv_auth }}
     # Navnene må sendes, ellers blir miljø-secretene tomme i den kalte jobben (GitHub-dokumentert).
     # Verdiene finnes bare i environment `doppler-synk` og hentes av den kalte jobben.
