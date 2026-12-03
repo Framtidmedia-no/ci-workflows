@@ -61,3 +61,53 @@ export async function varsle(fetchFn, resultater, { slackUrl, kumaPushUrl, insta
 
   if (mislykket.length > 0) throw new Error(`Varsling feilet: ${mislykket.join('; ')}`)
 }
+
+/**
+ * Varsler at kjøringen stoppet før noen mål ble kjørt (register, refs, validering). Bare
+ * stegnavnet tas med: aldri registerinnhold eller feiltekst, som kan nevne refs eller svar.
+ * Én Slack-melding og Kuma «down». Kaster med fast tekst (uten URL) hvis noe ikke kom fram.
+ * @param {typeof fetch} fetchFn
+ * @param {string} steg  Fast stegnavn, f.eks. «hent refs»
+ * @param {{ slackUrl?: string, kumaPushUrl?: string }} opts
+ * @returns {Promise<void>}
+ */
+export async function varsleAvbrudd(fetchFn, steg, { slackUrl, kumaPushUrl } = {}) {
+  const mislykket = []
+  if (slackUrl) {
+    try {
+      const res = await fetchFn(slackUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: `Doppler-synk stoppet i steg «${steg}» før noen mål ble kjørt. Se loggen i GitHub Actions.` }),
+      })
+      if (!res.ok) mislykket.push(`Slack svarte ${res.status}`)
+    } catch {
+      mislykket.push('Slack-kallet feilet')
+    }
+  } else {
+    mislykket.push('Slack-URL mangler, avbruddet ble ikke varslet')
+  }
+
+  let url = null
+  if (kumaPushUrl) {
+    try {
+      url = new URL(kumaPushUrl)
+    } catch {
+      mislykket.push('Kuma-URL er ugyldig')
+    }
+  } else {
+    mislykket.push('Kuma-URL mangler')
+  }
+  if (url) {
+    url.searchParams.set('status', 'down')
+    url.searchParams.set('msg', `stoppet: ${steg}`)
+    try {
+      const res = await fetchFn(url.toString(), { method: 'GET' })
+      if (!res.ok) mislykket.push(`Kuma svarte ${res.status}`)
+    } catch {
+      mislykket.push('Kuma-kallet feilet')
+    }
+  }
+
+  if (mislykket.length > 0) throw new Error(`Varsling av avbrudd feilet: ${mislykket.join('; ')}`)
+}

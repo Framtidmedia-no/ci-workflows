@@ -793,7 +793,7 @@ const register = (mal) => ({ instans: 'gr', doppler_prosjekter: ['gange-rolv-cat
  * Falsk verden for hele løpet. `vault[navn]` = 'lik' | 'ulik' | 'mangler'. `http[sti]` = status.
  * `kast` = id-er der Doppler-hentingen kaster. Alle kall logges som { hva, url, init }.
  */
-function synkVerden({ vault = {}, http = {}, turnstile = ['invalid-input-response'], kast = new Set(), projects = [S_REF] } = {}) {
+function synkVerden({ vault = {}, http = {}, turnstile = ['invalid-input-response'], kast = new Set(), projects = [S_REF], projectsStatus = 200, authStatus = 200 } = {}) {
   const kall = []
   const fn = async (url, init = {}) => {
     const u = new URL(url)
@@ -806,6 +806,7 @@ function synkVerden({ vault = {}, http = {}, turnstile = ['invalid-input-respons
     }
     if (u.hostname === 'api.supabase.com' && u.pathname === '/v1/projects') {
       logg('projects')
+      if (projectsStatus !== 200) return { ok: false, status: projectsStatus, json: async () => ({ message: S_SB_TOKEN }) }
       return { ok: true, status: 200, json: async () => projects.map((ref) => ({ id: ref, ref, name: 'x' })) }
     }
     if (u.hostname === 'api.supabase.com' && u.pathname.endsWith('/database/query')) {
@@ -826,7 +827,7 @@ function synkVerden({ vault = {}, http = {}, turnstile = ['invalid-input-respons
     }
     if (u.hostname === 'api.supabase.com' && u.pathname.endsWith('/config/auth')) {
       logg(`authSkriv:${Object.keys(JSON.parse(init.body))[0]}`)
-      return { ok: true, status: 200, json: async () => ({}) }
+      return { ok: authStatus < 300, status: authStatus, json: async () => ({}) }
     }
     if (u.hostname === 'challenges.cloudflare.com') {
       logg('turnstile')
@@ -869,9 +870,15 @@ test('kjorSynk skriver ikke når paakoblet er false', async () => {
   const res = await kjorSynk(w.fn, reg, synkOpts({ utlostAvEndring: true }))
   assert.deepEqual(w.skrivinger(), [])
   assert.equal(res.length, 4)
-  // Verifiseringen kjøres likevel.
+  // Verifiseringen kjøres likevel, og ulik uten påkobling er ikke FEIL.
   assert.ok(w.hva().includes('verifiser:/functions/v1/a'))
   assert.ok(w.hva().includes('turnstile'))
+  for (const r of res) {
+    assert.equal(r.status, 'verifisert', `${r.id}: ${r.detalj}`)
+    assert.match(r.detalj, /ikke skrevet \(ikke påkoblet\)/)
+  }
+  assert.match(res[0].detalj, /^ulik Doppler, ikke skrevet \(ikke påkoblet\)/)
+  assert.match(res[1].detalj, /^mangler i Vault, ikke skrevet \(ikke påkoblet\)/)
 
   // bare_verifiser skriver heller aldri, selv påkoblet og utløst av endring.
   const w2 = synkVerden({ vault: { a: 'ulik' } })
@@ -1041,13 +1048,16 @@ test('medVern avbryter et kall som henger, og følger ikke redirect (ekte fetch 
 })
 
 /** Kjører main med falsk verden og fanger stdout/stderr. */
-async function kjorMain(w, args, { register: reg, env = {} } = {}) {
+async function kjorMain(w, args, { register: reg, env = {}, lesFeil = false } = {}) {
   const ut = []
   const feil = []
   const kode = await main(args, {
     env: { DOPPLER_TOKEN: TOKEN, SUPABASE_BOT_TOKEN: S_SB_TOKEN, SLACK_WEBHOOK_URL: S_SLACK, KUMA_PUSH_URL: S_KUMA, ...env },
     fetch: w.fn,
-    lesFil: async () => JSON.stringify(reg),
+    lesFil: async () => {
+      if (lesFeil) throw new Error('ENOENT')
+      return JSON.stringify(reg)
+    },
     ut: (s) => ut.push(s),
     feil: (s) => feil.push(s),
   })
@@ -1087,8 +1097,8 @@ test('main: refs kommer fra GET /v1/projects med bot-token, og ukjent ref stoppe
   const p = w.kall.find((k) => k.hva === 'projects')
   assert.equal(p.url, 'https://api.supabase.com/v1/projects')
   assert.equal(p.init.headers.Authorization, `Bearer ${S_SB_TOKEN}`)
-  // Ingenting etter valideringen: ingen Doppler, ingen Vault, ingen varsling.
-  assert.deepEqual(w.hva(), ['projects'])
+  // Ingenting etter valideringen utenom avbruddsvarselet: ingen Doppler, ingen Vault, ingen Auth.
+  assert.deepEqual(w.hva(), ['projects', 'slack', 'kuma'])
   assert.match(r.feil, /finnes ikke i instansens organisasjon/)
   utenSynkLekkasje(r.feil)
 })
@@ -1109,4 +1119,86 @@ test('main: filter som ikke treffer noe gir exit 1, og filtrert grønn kjøring 
   const r2 = await kjorMain(w2, ['--register', 'r.json', '--modus', 'synk', '--filter', 'a'], { register: register([vaultMal('a')]) })
   assert.equal(r2.kode, 0, r2.ut + r2.feil)
   assert.equal(w2.kall.filter((k) => k.hva === 'kuma').length, 0)
+})
+
+// ---------- Orkestrering: fix-runde 1 ----------
+
+/** Sjekker avbruddsvarselet: én Slack-melding og Kuma down, med fast tekst og uten lekkasje. */
+function sjekkAvbruddsvarsel(w, r, stegTekst) {
+  assert.equal(r.kode, 1)
+  const slack = w.kall.filter((k) => k.hva === 'slack')
+  assert.equal(slack.length, 1)
+  const tekst = JSON.parse(slack[0].init.body).text
+  assert.match(tekst, stegTekst)
+  utenSynkLekkasje(tekst)
+  const kuma = w.kall.filter((k) => k.hva === 'kuma')
+  assert.equal(kuma.length, 1)
+  const ku = new URL(kuma[0].url)
+  assert.equal(ku.searchParams.get('status'), 'down')
+  utenSynkLekkasje(ku.searchParams.get('msg'))
+  utenSynkLekkasje(r.ut)
+  utenSynkLekkasje(r.feil)
+  // Ingen mål kjørt.
+  assert.ok(!w.hva().some((h) => h === 'doppler' || h.startsWith('vault') || h.startsWith('auth')), w.hva().join(' '))
+}
+
+test('main: hentRefs 401 gir Kuma down og én Slack-melding, uten URL eller token i output', async () => {
+  const w = synkVerden({ projectsStatus: 401 })
+  const r = await kjorMain(w, ['--register', 'r.json', '--modus', 'synk'], { register: register([vaultMal('a')]) })
+  sjekkAvbruddsvarsel(w, r, /hent refs/)
+})
+
+test('main: register som ikke kan leses gir Kuma down og én Slack-melding', async () => {
+  const w = synkVerden()
+  const r = await kjorMain(w, ['--register', 'r.json', '--modus', 'synk'], { lesFeil: true })
+  sjekkAvbruddsvarsel(w, r, /les register/)
+})
+
+test('main: valideringsfeil gir Kuma down og én Slack-melding uten registerinnhold', async () => {
+  const w = synkVerden({ projects: ['aaaaaaaaaaaaaaaaaaaa'] })
+  const r = await kjorMain(w, ['--register', 'r.json', '--modus', 'synk'], { register: register([vaultMal('a')]) })
+  sjekkAvbruddsvarsel(w, r, /valider register/)
+  const tekst = JSON.parse(w.kall.find((k) => k.hva === 'slack').init.body).text
+  assert.ok(!tekst.includes(S_REF) && !tekst.includes('gange-rolv-catering'), tekst)
+})
+
+test('main: manglende KUMA_PUSH_URL i ufiltrert kjøring gir exit 1', async () => {
+  const w = synkVerden()
+  const r = await kjorMain(w, ['--register', 'r.json', '--modus', 'synk'], { register: register([vaultMal('a')]), env: { KUMA_PUSH_URL: '' } })
+  assert.equal(r.kode, 1)
+  assert.match(r.feil, /KUMA_PUSH_URL mangler/)
+})
+
+test('kjorSynk: påkoblet mål som er ulikt men ikke skrevet gir FEIL, så Kuma ikke kan bli up', async () => {
+  const w = synkVerden({ vault: { a: 'ulik', b: 'mangler', c: 'lik' } })
+  const res = await kjorSynk(w.fn, register([vaultMal('a'), vaultMal('b'), vaultMal('c')]), synkOpts({ modus: 'bare_verifiser' }))
+  assert.deepEqual(w.skrivinger(), [])
+  assert.equal(res[0].status, 'FEIL')
+  assert.match(res[0].detalj, /^ulik Doppler, ikke skrevet \(bare_verifiser\)/)
+  assert.equal(res[1].status, 'FEIL')
+  assert.match(res[1].detalj, /^mangler i Vault, ikke skrevet \(bare_verifiser\)/)
+  assert.equal(res[2].status, 'lik')
+
+  // Samme kjøring via main gir Kuma down.
+  const w2 = synkVerden({ vault: { a: 'ulik' } })
+  const r = await kjorMain(w2, ['--register', 'r.json', '--modus', 'bare_verifiser'], { register: register([vaultMal('a')]) })
+  assert.equal(r.kode, 1)
+  assert.equal(new URL(w2.kall.find((k) => k.hva === 'kuma').url).searchParams.get('status'), 'down')
+})
+
+test('kjorSynk: Auth-skriving OK men verifisering feiler gir FEIL i steg verifiser', async () => {
+  const w = synkVerden({ http: { '/auth/v1/health': 500 } })
+  const [r] = await kjorSynk(w.fn, register([authSmtpMal()]), synkOpts({ utlostAvEndring: true }))
+  assert.deepEqual(w.skrivinger(), ['authSkriv:smtp_pass'])
+  assert.deepEqual([r.status, r.steg], ['FEIL', 'verifiser'])
+  assert.match(r.detalj, /^skrevet, /)
+})
+
+test('kjorSynk: authSkriv som kaster gir FEIL i steg skriv', async () => {
+  const w = synkVerden({ authStatus: 500 })
+  const [r] = await kjorSynk(w.fn, register([authSmtpMal()]), synkOpts({ utlostAvEndring: true }))
+  assert.deepEqual([r.status, r.steg], ['FEIL', 'skriv'])
+  assert.match(r.detalj, /500/)
+  assert.ok(!w.hva().includes('verifiser:/auth/v1/health'), 'ingen verifisering etter feilet skriving')
+  utenSynkLekkasje(r.detalj)
 })

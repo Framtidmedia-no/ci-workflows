@@ -25,7 +25,7 @@ import { hentVerdi } from './doppler.mjs'
 import { vaultLik, vaultSkriv } from './vault.mjs'
 import { authSkriv } from './auth.mjs'
 import { verifiser } from './verifiser.mjs'
-import { varsle } from './varsle.mjs'
+import { varsle, varsleAvbrudd } from './varsle.mjs'
 
 export const MODUSER = ['synk', 'bare_verifiser']
 const STANDARD_TIMEOUT_MS = 30_000
@@ -134,6 +134,10 @@ async function kjorVault(fetchFn, m, verdi, ctx, grunn, tokens, settSteg) {
   }
   settSteg('verifiser')
   const v = await verifiser(fetchFn, m, ctx)
+  // Et påkoblet mål som avviker fra Doppler uten å bli skrevet (f.eks. manuell bare_verifiser)
+  // er et avvik i prod, og skal aldri kunne gi Kuma «up». Ikke påkoblede mål er bare observert.
+  const avvikUtenSkriving = sammen !== 'lik' && !skriv && m.paakoblet === true
+  if (avvikUtenSkriving) return { steg: 'sammenlign', status: 'FEIL', detalj: `${tekst}, ${v.detalj}` }
   const status = !v.ok ? 'FEIL' : skriv ? 'skrev' : sammen === 'lik' ? 'lik' : 'verifisert'
   return { steg: 'verifiser', status, detalj: `${tekst}, ${v.detalj}` }
 }
@@ -228,25 +232,40 @@ export async function main(argv, deps = {}) {
     return 1
   }
 
+  // Ett vern for alle utgående kall: Doppler, Supabase, Resend, Cloudflare, Slack og Kuma.
+  const vernet = medVern(fetchFn)
+
+  // Stopp før noen mål er kjørt: varsle Slack og Kuma down med bare stegnavnet (fast tekst),
+  // så en natt uten synk (f.eks. utløpt bot-token) ikke blir stille. Exit er alltid 1.
+  const avbryt = async (steg) => {
+    try {
+      await varsleAvbrudd(vernet, steg, { slackUrl: env.SLACK_WEBHOOK_URL, kumaPushUrl: env.KUMA_PUSH_URL })
+    } catch (e) {
+      skrivFeil(feilTekst(e))
+    }
+    return 1
+  }
+
+  let steg = 'les register'
   try {
     let reg
     try {
       reg = JSON.parse(await lesFil(args.register))
     } catch {
       skrivFeil(`Kunne ikke lese registeret ${args.register}`)
-      return 1
+      return await avbryt(steg)
     }
 
-    // Ett vern for alle utgående kall: Doppler, Supabase, Resend, Cloudflare, Slack og Kuma.
-    const vernet = medVern(fetchFn)
-
+    steg = 'hent refs'
     const refs = await hentRefs(vernet, env.SUPABASE_BOT_TOKEN)
+    steg = 'valider register'
     const validering = validerRegister(reg, refs)
     if (!validering.ok) {
       skrivFeil('Registeret er ugyldig, ingenting kjøres:')
       for (const f of validering.feil) skrivFeil(`- ${f}`)
-      return 1
+      return await avbryt(steg)
     }
+    steg = 'kjør mål'
 
     const resultater = await kjorSynk(vernet, reg, {
       modus: args.modus,
@@ -265,8 +284,13 @@ export async function main(argv, deps = {}) {
 
     // En filtrert kjøring dekker ikke hele registeret, så den får ikke melde Kuma «up».
     const kumaPushUrl = args.filter && antallFeil === 0 ? undefined : env.KUMA_PUSH_URL
-    if (!env.KUMA_PUSH_URL) skrivFeil('KUMA_PUSH_URL mangler: Kuma ble ikke varslet')
     let varslingFeilet = false
+    // Uten Kuma-URL kan en ufiltrert kjøring aldri bevise at den har kjørt: det er en feil.
+    if (!env.KUMA_PUSH_URL) {
+      skrivFeil('KUMA_PUSH_URL mangler: Kuma ble ikke varslet')
+      if (!args.filter) varslingFeilet = true
+    }
+    steg = 'varsle'
     try {
       await varsle(vernet, resultater, { slackUrl: env.SLACK_WEBHOOK_URL, kumaPushUrl, instans: reg.instans })
     } catch (e) {
@@ -275,8 +299,8 @@ export async function main(argv, deps = {}) {
     }
     return antallFeil > 0 || varslingFeilet ? 1 : 0
   } catch (e) {
-    skrivFeil(`Doppler-synk stoppet: ${feilTekst(e)}`)
-    return 1
+    skrivFeil(`Doppler-synk stoppet i steg «${steg}»: ${feilTekst(e)}`)
+    return await avbryt(steg)
   }
 }
 
