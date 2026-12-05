@@ -81,6 +81,7 @@ Basis-nivået i sikkerhetsstandarden. Tre jobber:
    (`NEXT_PUBLIC_*`/`VITE_*`/`EXPO_PUBLIC_*`, anon-nøkler, `sb_publishable_*`, Sentry DSN, Stripe publishable) gir ikke falsk
    positiv; `service_role`-nøkler og andre hemmeligheter stopper PR-en.
 2. **audit** (`pnpm audit`/`npm audit`, high og over) som advarsel. `fail-on-audit: true` gjør den til feil.
+   Samme jobb har steget **Lockfiler henter bare fra npm-registeret**, som alltid er rødt ved treff (se under).
 3. **osv** (FRA-1812/GR-1732): `osv-scanner` (CLI, låst versjon med verifisert sjekksum) mot `package-lock.json`,
    `pnpm-lock.yaml` og `yarn.lock`, altså konkrete versjoner og ikke versjonsområder. I en PR (og merge queue) sammenlignes
    HEAD mot basen, og bare sårbarheter PR-en **introduserer** rapporteres som `::warning` (pakke, antall, høyeste CVSS, id-er).
@@ -128,7 +129,51 @@ jobs:
 `bash tests/sikkerhet.test.sh` (lokalt med `GITLEAKS_BIN=...`, i CI også nedlasting og sjekksum).
 Oppgradering av gitleaks: ny versjon + begge sjekksummer i `env:`, kjør selvtesten.
 Oppgradering av osv-scanner: ny `OSV_VERSION` + begge sjekksummer fra `osv-scanner_SHA256SUMS` i releasen, kjør selvtesten (lokalt med `OSV_BIN=...`).
-`full-historikk` hopper over både `audit` og `osv`.
+`full-historikk` hopper over både `audit` og `osv` (og dermed lockfil-sjekken).
+
+### Lockfiler henter bare fra npm-registeret
+
+Kompenserende kontroll for `npmrc: "allow-remote=all"` i `renovate-config` (npm 12 avviser ellers
+`@tailwindcss/oxide-wasm32-wasi` med `EALLOWREMOTE`). Renovate auto-merger minor og patch, så en lockfil som henter en tarball
+fra en vilkårlig URL skal ikke kunne gli gjennom. Steget ligger i `audit`-jobben i `sikkerhet.yml` og kjøres derfor i alle repoer
+som kaller den, også via den påkrevde `krav-sikkerhet` fra `ci-krav`. Ingen input trengs.
+
+- Logikken er ett node-script i workflowen, så den følger SHA-en kallerne pinner. Parserne er ekte biblioteker: `JSON.parse`,
+  `yaml@2.9.1` (strengt: `uniqueKeys`, `merge: false`, `maxAliasCount: 0`, feil og advarsler gir rødt) og `ini@5.0.0`
+  (samme som npm bruker). De installeres i jobben med `npm ci --ignore-scripts` fra en innebygd lockfil med sha512-integritet.
+  Feiler installasjonen, er steget rødt. Alt er **fail closed**: fil som ikke kan parses, enslig CR, YAML-alias, -anker,
+  -tagger, merge-nøkler (`<<`), ikke-skalare nøkler og ukjent struktur gir rødt.
+- Sjekker filer sporet av git (ikke under `node_modules/`):
+  - `package-lock.json`/`npm-shrinkwrap.json`: alle `packages.*.resolved`, og nestede `dependencies.*.resolved` (v1).
+  - `pnpm-lock.yaml` (alle dokumenter): hver `packages.<pakke>.resolution`. OK er bare: kun `integrity`, `tarball` som er
+    hvitelistet eller `file:`/`link:`, eller lokal `{directory, type: directory}`. Git (`repo`/`commit`/`type: git`),
+    ukjente nøkler og manglende resolution gir rødt.
+  - `.npmrc`/`.pnpmrc` (via `ini`): `registry`, `@scope:registry` og `replace-registry-host` (`npmjs`/`never`/`always` eller
+    hvitelistet vert). Nøkler normaliseres (bare a-z, 0-9, `@`, `:`) før sjekken. Nøkler med `${…}` (npm ekspanderer dem), andre nøkler som
+    nevner «registr» og registerinnstillinger i ini-seksjoner gir rødt. `//vert/:…`
+    (auth) og `allow-remote=all` påvirkes ikke.
+  - `package.json`: samme regler for nøklene i `publishConfig` og `pnpm`.
+  - `pnpm-workspace.yaml`: samme regler for toppnivånøklene (`registry`, `registries`, `replaceRegistryHost`).
+- Tillatt: `https://registry.npmjs.org/`, `https://cdn.sheetjs.com/` (xlsx), lokale `file:`/`link:`, workspace-lenker
+  (`link: true` med relativ sti) og oppføringer uten `resolved`. Alt annet, også `http://`, `git+ssh://`, `${MILJØVARIABEL}` og
+  `https://registry.npmjs.org.evil.com/`, gir rødt med pakke/innstilling og URL i feilmeldingen.
+- **Hviteliste per repo:** `.github/lockfile-allowed-hosts.txt`, én URL-prefiks per linje, `#` er kommentar. Formen må være
+  `https://vert/` (https, `/` rett etter verten, ingen `@` eller jokertegn), ellers feiler steget. Filen endres i en vanlig PR og
+  bør gjennomgås som en sikkerhetsendring.
+
+```text
+# .github/lockfile-allowed-hosts.txt
+https://npm.intern.example.no/
+```
+
+Selvtest: `bash tests/lockfil-register.test.sh` (fixtures i `tests/fixtures/lockfil-register/`, trenger nett for `npm ci`).
+Oppgradering av `yaml`/`ini`: ny eksakt versjon og `dist.integrity` (`npm view <pakke>@<versjon> dist.integrity`) i den innebygde lockfilen, kjør selvtesten.
+
+**Utrulling:** konsumentene peker på `sikkerhet.yml` med en SHA, så sjekken kommer ikke av seg selv. Den påkrevde
+`krav-sikkerhet` (org-ruleset) er pinnet i `Framtidmedia-no/ci-krav` (`.github/workflows/krav-sikkerhet.yml`). Bump SHA-en der
+i en PR, og synk deretter kopiene i de andre orgene med `node scripts/sync-ci-krav.mjs --skriv` i `framtid-security`. Da gjelder
+sjekken alle repoer. Repoer som i tillegg kaller `sikkerhet.yml` direkte (Norbruk, sbom, Elavit per 05.12.2026) får den når
+deres egen SHA bumpes.
 
 ## csp-sjekk.yml — statisk CSP-sjekk (FRA-2030, fase 1)
 
