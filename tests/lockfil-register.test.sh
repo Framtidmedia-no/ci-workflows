@@ -164,6 +164,11 @@ kjor ".npmrc med registry i en ini-seksjon gir rødt" 1 "$(reg npm7 .npmrc "$(pr
 kjor ".npmrc med ukjent registerinnstilling gir rødt" 1 "$(reg npm8 .npmrc 'registry-mirror=https://evil.example.com/')"
 kjor ".npmrc med enslig CR gir rødt" 1 "$(reg npm9 .npmrc "$(printf 'engine-strict=true\rregistry=https://evil.example.com/')")"
 kjor ".npmrc med auth-token-linje for npm-registeret er OK" 0 "$(reg npm10 .npmrc '//registry.npmjs.org/:_authToken=${NPM_TOKEN}')"
+kjor ".npmrc med \${…} i nøkkelen (regi\${X}stry) gir rødt" 1 "$(reg npm11 .npmrc 'regi${X}stry=https://evil.example.com/')"
+har 'regi${X}stry'
+kjor ".npmrc med \${…} som scope-nøkkel (@s:\${R}) gir rødt" 1 "$(reg npm12 .npmrc '@s:${R}=https://evil.example.com/')"
+kjor ".pnpmrc med \${…} i nøkkelen gir rødt" 1 "$(reg npm13 .pnpmrc '${NOKKEL}=https://registry.npmjs.org/')"
+kjor ".npmrc med registry skjult bak skilletegn (re.gis-try) gir rødt" 1 "$(reg npm14 .npmrc 're.gis-try=https://evil.example.com/')"
 kjor ".pnpmrc med fremmed registry gir rødt" 1 "$(reg npm5 .pnpmrc 'registry=https://evil.example.com/')"
 kjor "package.json publishConfig.registry fremmed gir rødt" 1 "$(reg pj1 package.json '{"name":"x","publishConfig":{"registry":"https://evil.example.com/"}}')"
 har "publishConfig.registry"

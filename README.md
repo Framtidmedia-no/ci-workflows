@@ -149,7 +149,8 @@ som kaller den, også via den påkrevde `krav-sikkerhet` fra `ci-krav`. Ingen in
     hvitelistet eller `file:`/`link:`, eller lokal `{directory, type: directory}`. Git (`repo`/`commit`/`type: git`),
     ukjente nøkler og manglende resolution gir rødt.
   - `.npmrc`/`.pnpmrc` (via `ini`): `registry`, `@scope:registry` og `replace-registry-host` (`npmjs`/`never`/`always` eller
-    hvitelistet vert). Andre nøkler som nevner «registr» og registerinnstillinger i ini-seksjoner gir rødt. `//vert/:…`
+    hvitelistet vert). Nøkler normaliseres (bare a-z, 0-9, `@`, `:`) før sjekken. Nøkler med `${…}` (npm ekspanderer dem), andre nøkler som
+    nevner «registr» og registerinnstillinger i ini-seksjoner gir rødt. `//vert/:…`
     (auth) og `allow-remote=all` påvirkes ikke.
   - `package.json`: samme regler for nøklene i `publishConfig` og `pnpm`.
   - `pnpm-workspace.yaml`: samme regler for toppnivånøklene (`registry`, `registries`, `replaceRegistryHost`).
