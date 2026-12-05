@@ -5,11 +5,15 @@ on:
       - '.github/workflows/sikkerhet.yml'
       - '.github/workflows/selvtest-sikkerhet.yml'
       - 'tests/sikkerhet.test.sh'
+      - 'tests/lockfil-register.test.sh'
+      - 'tests/fixtures/lockfil-register/**'
   push:
     branches: [main]
     paths:
       - '.github/workflows/sikkerhet.yml'
       - 'tests/sikkerhet.test.sh'
+      - 'tests/lockfil-register.test.sh'
+      - 'tests/fixtures/lockfil-register/**'
 # FRA-2060: ny push avbryter forrige kjøring på samme PR. Push til main avbrytes aldri.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
@@ -26,3 +30,12 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tests/sikkerhet.test.sh
+  lockfil-register:
+    name: sikkerhet.yml stopper lockfiler som henter utenfor npm-registeret
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: bash tests/lockfil-register.test.sh

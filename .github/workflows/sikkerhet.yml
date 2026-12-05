@@ -1,4 +1,5 @@
 # Felles sikkerhetsport for Basis-nivået (FRA-1753): hemmeligheter i nye commits og avhengighetsvarsler.
+# audit-jobben stopper også lockfiler som henter pakker utenfor npm-registeret (hviteliste: .github/lockfile-allowed-hosts.txt).
 #
 # gitleaks kjøres som CLI med låst versjon og verifisert sjekksum (gitleaks-action krever lisens for
 # org-kontoer, og en action er en ekstra avhengighet). Bare commits i PR-området skannes, så gammel
@@ -199,7 +200,95 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # Kompenserende kontroll for `allow-remote=all` i renovate-config (npm 12 og @tailwindcss/oxide-wasm32-wasi):
+      # en lockfil som henter en tarball fra en vilkårlig URL skal aldri kunne bli auto-merget. Alltid rødt ved treff,
+      # uavhengig av fail-on-audit. Hviteliste per repo: .github/lockfile-allowed-hosts.txt (se README).
+      - name: Lockfiler henter bare fra npm-registeret
+        run: |
+          # >>> lockfil-register
+          set -uo pipefail
+          hvitfil=.github/lockfile-allowed-hosts.txt
+          # Standard: npm-registeret og SheetJS sitt CDN (xlsx publiseres ikke lenger til npm).
+          tillatt=('https://registry.npmjs.org/' 'https://cdn.sheetjs.com/')
+
+          # Repoets hviteliste: én URL-prefiks per linje, https:// + vert + /, # er kommentar. Kravet om / rett etter
+          # verten hindrer at https://vert.no også slipper gjennom https://vert.no.evil.com/. Ingen @ (brukerinfo) eller jokertegn.
+          if [ -f "$hvitfil" ]; then
+            nr=0; ugyldig=0
+            while IFS= read -r linje || [ -n "$linje" ]; do
+              nr=$((nr+1))
+              linje="${linje%%#*}"
+              linje="$(printf '%s' "$linje" | tr -d '[:space:]')"
+              [ -z "$linje" ] && continue
+              if [[ "$linje" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~/@%+-]*$ ]]; then
+                tillatt+=("$linje")
+              else
+                echo "::error file=$hvitfil,line=$nr::Ugyldig linje i $hvitfil: «${linje}». Bruk formen https://vert.no/ (https, / rett etter verten, ingen jokertegn)."
+                ugyldig=1
+              fi
+            done < "$hvitfil"
+            [ "$ugyldig" = 0 ] || exit 1
+          fi
+
+          kilde_ok() { # url [link]
+            local u="$1" p
+            # Lokale kilder: file:/link:, og workspace-lenker (link: true) med relativ sti uten skjema.
+            case "$u" in file:*|link:*) return 0 ;; esac
+            if [ "${2:-false}" = true ] && [[ "$u" != *:* ]]; then return 0; fi
+            for p in "${tillatt[@]}"; do [[ "$u" == "$p"* ]] && return 0; done
+            return 1
+          }
+
+          filer="$(git ls-files | grep -E '(^|/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml)$' | grep -Ev '(^|/)node_modules/' || true)"
+          if [ -z "$filer" ]; then echo "Ingen package-lock.json eller pnpm-lock.yaml: ingenting å sjekke."; exit 0; fi
+
+          arb="$(mktemp -d)"; treff="$arb/treff.tsv"; : > "$treff"; lesefeil=0; antall=0
+          while IFS= read -r f; do
+            antall=$((antall+1))
+            case "$f" in
+              *.yaml)
+                # pnpm: tarball-felter, både inline ({integrity: …, tarball: URL}) og på egen linje. Pakkenavnet er
+                # nærmeste nøkkel på to mellomroms innrykk over (under packages:).
+                awk '/^  [^ ].*:[[:space:]]*$/ { navn=$0; sub(/^  /, "", navn); sub(/:[[:space:]]*$/, "", navn) }
+                  match($0, /(^|[{,[:space:]])tarball:[[:space:]]*[^,}[:space:]]+/) {
+                    v=substr($0, RSTART, RLENGTH); sub(/^.*tarball:[[:space:]]*/, "", v); print navn "\t" v "\tfalse" }' "$f" \
+                  | tr -d "'\"" > "$arb/rader.tsv" ;;
+              *)
+                # npm: packages.*.resolved (lockfileVersion 2/3), ellers nestede dependencies.*.resolved (versjon 1).
+                if ! jq -r '
+                    def v1: (.dependencies // {}) | to_entries[] | .key as $k | .value | select(type == "object")
+                      | ({navn: $k, resolved: .resolved, link: .link}, v1);
+                    (if (.packages | type) == "object"
+                      then .packages | to_entries[] | select(.value | type == "object")
+                        | {navn: (if .key == "" then "(rot)" else .key end), resolved: .value.resolved, link: .value.link}
+                      else v1 end)
+                    | select(.resolved != null and .resolved != "")
+                    | [.navn, (.resolved | tostring), (if .link == true then "true" else "false" end)] | @tsv' "$f" > "$arb/rader.tsv" 2> "$arb/jq.err"; then
+                  echo "::error file=$f::$f kunne ikke leses som JSON ($(tail -1 "$arb/jq.err")). En ødelagt lockfil kan ikke sjekkes."
+                  lesefeil=1; continue
+                fi ;;
+            esac
+            while IFS=$'\t' read -r navn url link; do
+              [ -z "$url" ] && continue
+              kilde_ok "$url" "$link" || printf '%s\t%s\t%s\n' "$f" "$navn" "$url" >> "$treff"
+            done < "$arb/rader.tsv"
+          done <<< "$filer"
+
+          echo "$antall lockfil(er) sjekket. Tillatte kilder: ${tillatt[*]}"
+          if [ -s "$treff" ]; then
+            echo "::error::Lockfilene henter pakker fra andre steder enn npm-registeret ($(wc -l < "$treff" | tr -d ' ') treff). Pakkene og URL-ene står under."
+            while IFS=$'\t' read -r f navn url; do
+              echo "::error file=$f::$navn henter fra $url (ikke npm-registeret eller hvitelistet)"
+              printf '  %s: %s -> %s\n' "$f" "$navn" "$url"
+            done < "$treff"
+            echo "Er kilden legitim og nødvendig? Legg prefikset (https://vert/) i $hvitfil i repoet, og få endringen gjennomgått."
+            exit 1
+          fi
+          [ "$lesefeil" = 0 ] || exit 1
+          echo "Alle lockfiler henter bare fra tillatte kilder."
+          # <<< lockfil-register
       - name: Audit av produksjonsavhengigheter
+        if: ${{ !cancelled() }}
         env:
           FAIL_ON_AUDIT: ${{ inputs.fail-on-audit }}
         run: |

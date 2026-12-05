@@ -1,0 +1,29 @@
+{
+  "name": "lurt-prefiks",
+  "lockfileVersion": 3,
+  "packages": {
+    "": { "name": "lurt-prefiks" },
+    "node_modules/lur1": {
+      "version": "1.0.0",
+      "resolved": "https://registry.npmjs.org.evil.example.com/lur1/-/lur1-1.0.0.tgz"
+    },
+    "node_modules/lur2": {
+      "version": "1.0.0",
+      "resolved": "https://cdn.sheetjs.com.evil.example.com/lur2-1.0.0.tgz"
+    },
+    "node_modules/lur3": {
+      "version": "1.0.0",
+      "resolved": "https://registry.npmjs.org@evil.example.com/lur3/-/lur3-1.0.0.tgz"
+    },
+    "node_modules/lur4": {
+      "version": "1.0.0",
+      "resolved": "file:../../utenfor/lur4.tgz",
+      "link": false
+    },
+    "node_modules/lur5": {
+      "version": "1.0.0",
+      "resolved": "https://evil.example.com/lur5.tgz",
+      "link": "true"
+    }
+  }
+}

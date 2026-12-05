@@ -1,0 +1,30 @@
+{
+  "name": "fremmed",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "fremmed",
+      "version": "1.0.0"
+    },
+    "node_modules/zod": {
+      "version": "4.1.12",
+      "resolved": "https://registry.npmjs.org/zod/-/zod-4.1.12.tgz",
+      "integrity": "sha512-AAAA"
+    },
+    "node_modules/ondsinnet": {
+      "version": "1.0.0",
+      "resolved": "https://evil.example.com/ondsinnet-1.0.0.tgz",
+      "integrity": "sha512-CCCC"
+    },
+    "node_modules/fra-git": {
+      "version": "1.0.0",
+      "resolved": "git+ssh://git@github.com/eksempel/fra-git.git#0123456789abcdef0123456789abcdef01234567"
+    },
+    "node_modules/klartekst": {
+      "version": "1.0.0",
+      "resolved": "http://registry.npmjs.org/klartekst/-/klartekst-1.0.0.tgz"
+    }
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "name": "ren",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "ren",
+      "version": "1.0.0",
+      "workspaces": ["packages/*"],
+      "dependencies": {
+        "lokal": "file:vendor/lokal",
+        "zod": "^4.0.0"
+      }
+    },
+    "node_modules/zod": {
+      "version": "4.1.12",
+      "resolved": "https://registry.npmjs.org/zod/-/zod-4.1.12.tgz",
+      "integrity": "sha512-AAAA"
+    },
+    "node_modules/@scope/pakke": {
+      "version": "2.0.0",
+      "resolved": "https://registry.npmjs.org/@scope/pakke/-/pakke-2.0.0.tgz",
+      "integrity": "sha512-BBBB"
+    },
+    "node_modules/arbeidsflate": {
+      "resolved": "packages/arbeidsflate",
+      "link": true
+    },
+    "node_modules/lokal": {
+      "resolved": "file:vendor/lokal"
+    },
+    "node_modules/bundlet": {
+      "version": "1.0.0",
+      "inBundle": true
+    },
+    "packages/arbeidsflate": {
+      "version": "0.0.1"
+    }
+  }
+}
