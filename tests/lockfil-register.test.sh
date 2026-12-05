@@ -12,6 +12,8 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 awk '$0 ~ ">>> lockfil-register"{f=1;next} $0 ~ "<<< lockfil-register"{f=0} f' "$WF" | sed 's/^          //' > "$TMP/sjekk.sh"
 [ -s "$TMP/sjekk.sh" ] || { echo "FEILET: fant ikke lockfil-register-skriptet i workflowen"; exit 1; }
 
+# yaml/ini installeres av skriptet (låst versjon og integritet) første gang og gjenbrukes i resten av testene.
+export LOCKFIL_DEPS="$TMP/verktoy"
 ok=0; feil() { echo "FEILET: $*" >&2; exit 1; }
 UT="$TMP/ut.txt"
 # kjor navn forventet-exit repo-mappe [env...]: kjører sjekken i repoet og lagrer utskriften i $UT.
@@ -113,7 +115,7 @@ har "https://git.example.com/blokk-git.git"
 mangler "zod@4.1.12"
 
 R=$(repo pnpm-ugyldig pnpm-ugyldig)
-kjor "pnpm: flerlinjet flow-mapping kan ikke leses og gir rødt (fail closed)" 1 "$R"
+kjor "pnpm: ugyldig YAML (uavsluttet flow-mapping) gir rødt (fail closed)" 1 "$R"
 har "kunne ikke leses"
 
 # pnpm-lockfil laget i testen: én pakke med gitt innhold (linjene etter pakkenøkkelen).
@@ -133,6 +135,15 @@ kjor "pnpm: quoted tarball med komma kan ikke lure parseren (en naiv split ville
 har "https://evil.example.com/y.tgz, tarball: https://cdn.sheetjs.com/x.tgz"
 kjor "pnpm: directory-resolution med URL gir rødt" 1 "$(pnpm_med uk8 '    resolution: {directory: https://evil.example.com/x, type: directory}')"
 kjor "pnpm: tab i innrykk gir rødt" 1 "$(pnpm_med uk9 "$(printf '\t  resolution: {integrity: sha512-A}')")"
+kjor "pnpm: flerlinjet flow-mapping leses som YAML og fremmed tarball fanges" 1 "$(pnpm_med uk10 '    resolution: {integrity: sha512-A,' '      tarball: https://evil.example.com/z.tgz}')"
+har "https://evil.example.com/z.tgz"
+# Enslig CR er et linjeskift i YAML: «ren» linje + CR + skjult pakke må ikke kunne gli forbi.
+R="$TMP/repo-cr"; mkdir -p "$R"; git -C "$R" init -q
+printf "lockfileVersion: '9.0'\nsettings:\n  autoInstallPeers: true\rpackages:\r  pk@1.0.0:\r    resolution: {tarball: https://evil.example.com/cr.tgz}\n" > "$R/pnpm-lock.yaml"; git -C "$R" add -A
+kjor "pnpm: enslig CR (skjult packages-seksjon) gir rødt" 1 "$R"
+har "enslig CR"
+kjor "pnpm: anker i lockfilen gir rødt" 1 "$(pnpm_med uk11 '    resolution: &r {integrity: sha512-A}')"
+kjor "pnpm: tag i lockfilen gir rødt" 1 "$(pnpm_med uk12 '    resolution: !ukjent {integrity: sha512-A}')"
 
 echo "== Registerinnstillinger (.npmrc, .pnpmrc, package.json, pnpm-workspace.yaml)"
 # reg navn fil innhold: repo med ren lockfil og én konfigurasjonsfil.
@@ -148,6 +159,11 @@ kjor ".npmrc med fremmed @scope:registry gir rødt" 1 "$(reg npm2 apps/web/.npmr
 har "@firma:registry"
 kjor ".npmrc med replace-registry-host til fremmed vert gir rødt" 1 "$(reg npm3 .npmrc 'replace-registry-host=evil.example.com')"
 kjor ".npmrc med registry fra miljøvariabel gir rødt" 1 "$(reg npm4 .npmrc 'registry=${NPM_REGISTRY}')"
+kjor ".npmrc med \"registry\" i anførselstegn gir rødt" 1 "$(reg npm6 .npmrc '"registry"=https://evil.example.com/')"
+kjor ".npmrc med registry i en ini-seksjon gir rødt" 1 "$(reg npm7 .npmrc "$(printf '[seksjon]\nregistry=https://evil.example.com/')")"
+kjor ".npmrc med ukjent registerinnstilling gir rødt" 1 "$(reg npm8 .npmrc 'registry-mirror=https://evil.example.com/')"
+kjor ".npmrc med enslig CR gir rødt" 1 "$(reg npm9 .npmrc "$(printf 'engine-strict=true\rregistry=https://evil.example.com/')")"
+kjor ".npmrc med auth-token-linje for npm-registeret er OK" 0 "$(reg npm10 .npmrc '//registry.npmjs.org/:_authToken=${NPM_TOKEN}')"
 kjor ".pnpmrc med fremmed registry gir rødt" 1 "$(reg npm5 .pnpmrc 'registry=https://evil.example.com/')"
 kjor "package.json publishConfig.registry fremmed gir rødt" 1 "$(reg pj1 package.json '{"name":"x","publishConfig":{"registry":"https://evil.example.com/"}}')"
 har "publishConfig.registry"
@@ -156,6 +172,22 @@ kjor "package.json uten registerinnstillinger er OK" 0 "$(reg pj3 package.json '
 kjor "package.json som ikke kan leses gir rødt" 1 "$(reg pj4 package.json '{ "name": ')"
 kjor "pnpm-workspace.yaml med fremmed registry gir rødt" 1 "$(reg pw1 pnpm-workspace.yaml "$(printf "packages:\n  - apps/*\nregistry: https://evil.example.com/")")"
 kjor "pnpm-workspace.yaml med fremmed scoped register (registries) gir rødt" 1 "$(reg pw2 pnpm-workspace.yaml "$(printf "registries:\n  '@firma': https://evil.example.com/")")"
+kjor "pnpm-workspace.yaml med alias gir rødt" 1 "$(reg pw4 pnpm-workspace.yaml "$(printf "x: &a https://evil.example.com/\nregistry: *a")")"
+kjor "pnpm-workspace.yaml med merge-nøkkel gir rødt" 1 "$(reg pw5 pnpm-workspace.yaml "$(printf "<<: {registry: https://evil.example.com/}\npackages:\n  - apps/*")")"
+kjor "pnpm-workspace.yaml med escapet nøkkel i anførselstegn fanges" 1 "$(reg pw6 pnpm-workspace.yaml "$(printf '"regi\\u0073try": https://evil.example.com/')")"
+kjor "pnpm-workspace.yaml med kompleks nøkkel (?) gir rødt" 1 "$(reg pw7 pnpm-workspace.yaml "$(printf "? registry\n: https://evil.example.com/")")"
+kjor "pnpm-workspace.yaml med ukjent registerinnstilling gir rødt" 1 "$(reg pw8 pnpm-workspace.yaml 'registryMirror: https://evil.example.com/')"
+kjor "pnpm-workspace.yaml med enslig CR gir rødt" 1 "$(reg pw9 pnpm-workspace.yaml "$(printf 'packages:\r  - apps/*\rregistry: https://evil.example.com/')")"
 kjor "pnpm-workspace.yaml uten registerinnstillinger er OK" 0 "$(reg pw3 pnpm-workspace.yaml "$(printf "packages:\n  - apps/*\nonlyBuiltDependencies:\n  - esbuild")")"
+
+echo "== Verktøyinstallasjon"
+# Feil integritet for yaml: npm ci skal avvise tarballen, og steget skal bli rødt (aldri kjøre uten verifiserte parsere).
+sed 's/"integrity": "sha512-3NxN[^"]*"/"integrity": "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="/' "$TMP/sjekk.sh" > "$TMP/sjekk-feil.sh"
+grep -q 'sha512-AAAAAAAA' "$TMP/sjekk-feil.sh" || feil "klarte ikke å lage testskript med feil integritet"
+R=$(repo integritet ren)
+rc=0; ( cd "$R" && LOCKFIL_DEPS="$TMP/verktoy-feil" bash "$TMP/sjekk-feil.sh" ) > "$UT" 2>&1 || rc=$?
+[ "$rc" != 0 ] || { cat "$UT" >&2; feil "feil integritet ga ikke rødt"; }
+har "Kunne ikke installere yaml/ini"
+echo "  ok ($rc): feil integritet på parseren stopper steget"; ok=$((ok+1))
 
 echo "Alle $ok tester grønne."

@@ -138,18 +138,21 @@ Kompenserende kontroll for `npmrc: "allow-remote=all"` i `renovate-config` (npm 
 fra en vilkårlig URL skal ikke kunne gli gjennom. Steget ligger i `audit`-jobben i `sikkerhet.yml` og kjøres derfor i alle repoer
 som kaller den, også via den påkrevde `krav-sikkerhet` fra `ci-krav`. Ingen input trengs.
 
-- Logikken er ett node-script i workflowen (ingen avhengigheter, følger SHA-en kallerne pinner). Alt leses **fail closed**:
-  en fil som ikke kan leses, eller en form skriptet ikke kjenner, gir rødt.
+- Logikken er ett node-script i workflowen, så den følger SHA-en kallerne pinner. Parserne er ekte biblioteker: `JSON.parse`,
+  `yaml@2.9.1` (strengt: `uniqueKeys`, `merge: false`, `maxAliasCount: 0`, feil og advarsler gir rødt) og `ini@5.0.0`
+  (samme som npm bruker). De installeres i jobben med `npm ci --ignore-scripts` fra en innebygd lockfil med sha512-integritet.
+  Feiler installasjonen, er steget rødt. Alt er **fail closed**: fil som ikke kan parses, enslig CR, YAML-alias, -anker,
+  -tagger, merge-nøkler (`<<`), ikke-skalare nøkler og ukjent struktur gir rødt.
 - Sjekker filer sporet av git (ikke under `node_modules/`):
-  - `package-lock.json`/`npm-shrinkwrap.json` (JSON.parse): alle `packages.*.resolved`, og nestede `dependencies.*.resolved` (v1).
-  - `pnpm-lock.yaml`: hver `packages.<pakke>.resolution`, lest av en streng parser for pnpm sitt format (flere dokumenter med
-    `---` støttes). OK er bare: kun `integrity`, `tarball` som er hvitelistet eller `file:`/`link:`, eller lokal
-    `{directory, type: directory}`. Git (`repo`/`commit`/`type: git`), ukjente nøkler, manglende resolution, alias/anker,
-    merge-nøkler, tab-innrykk og flerlinjet flow-mapping gir rødt.
-  - `.npmrc`/`.pnpmrc`: `registry=`, `@scope:registry=` og `replace-registry-host=` (`npmjs`/`never`/`always` eller en
-    hvitelistet vert). `allow-remote=all` og andre innstillinger påvirkes ikke.
-  - `package.json`: `publishConfig.registry`/`publishConfig.@scope:registry`, `pnpm.registry` og `pnpm.registries`.
-  - `pnpm-workspace.yaml`: `registry`, `registries` og `replaceRegistryHost` på toppnivå.
+  - `package-lock.json`/`npm-shrinkwrap.json`: alle `packages.*.resolved`, og nestede `dependencies.*.resolved` (v1).
+  - `pnpm-lock.yaml` (alle dokumenter): hver `packages.<pakke>.resolution`. OK er bare: kun `integrity`, `tarball` som er
+    hvitelistet eller `file:`/`link:`, eller lokal `{directory, type: directory}`. Git (`repo`/`commit`/`type: git`),
+    ukjente nøkler og manglende resolution gir rødt.
+  - `.npmrc`/`.pnpmrc` (via `ini`): `registry`, `@scope:registry` og `replace-registry-host` (`npmjs`/`never`/`always` eller
+    hvitelistet vert). Andre nøkler som nevner «registr» og registerinnstillinger i ini-seksjoner gir rødt. `//vert/:…`
+    (auth) og `allow-remote=all` påvirkes ikke.
+  - `package.json`: samme regler for nøklene i `publishConfig` og `pnpm`.
+  - `pnpm-workspace.yaml`: samme regler for toppnivånøklene (`registry`, `registries`, `replaceRegistryHost`).
 - Tillatt: `https://registry.npmjs.org/`, `https://cdn.sheetjs.com/` (xlsx), lokale `file:`/`link:`, workspace-lenker
   (`link: true` med relativ sti) og oppføringer uten `resolved`. Alt annet, også `http://`, `git+ssh://`, `${MILJØVARIABEL}` og
   `https://registry.npmjs.org.evil.com/`, gir rødt med pakke/innstilling og URL i feilmeldingen.
@@ -162,7 +165,8 @@ som kaller den, også via den påkrevde `krav-sikkerhet` fra `ci-krav`. Ingen in
 https://npm.intern.example.no/
 ```
 
-Selvtest: `bash tests/lockfil-register.test.sh` (fixtures i `tests/fixtures/lockfil-register/`).
+Selvtest: `bash tests/lockfil-register.test.sh` (fixtures i `tests/fixtures/lockfil-register/`, trenger nett for `npm ci`).
+Oppgradering av `yaml`/`ini`: ny eksakt versjon og `dist.integrity` (`npm view <pakke>@<versjon> dist.integrity`) i den innebygde lockfilen, kjør selvtesten.
 
 **Utrulling:** konsumentene peker på `sikkerhet.yml` med en SHA, så sjekken kommer ikke av seg selv. Den påkrevde
 `krav-sikkerhet` (org-ruleset) er pinnet i `Framtidmedia-no/ci-krav` (`.github/workflows/krav-sikkerhet.yml`). Bump SHA-en der

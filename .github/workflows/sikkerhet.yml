@@ -206,32 +206,70 @@ jobs:
       - name: Lockfiler henter bare fra npm-registeret
         run: |
           # >>> lockfil-register
-          # Node (finnes på alle runnere, også framtid-ci) og ingen avhengigheter: skriptet ligger her, så det følger SHA-en
-          # kallerne pinner. Lockfiler, .npmrc/.pnpmrc, package.json og pnpm-workspace.yaml leses strengt (fail closed).
-          node - <<'JS'
+          # Parserne (yaml for pnpm-lock.yaml/pnpm-workspace.yaml, ini som npm selv bruker for .npmrc) installeres med eksakt
+          # versjon og integritet fra en innebygd lockfil (npm ci verifiserer sha512). Skriptet ligger her, så alt følger SHA-en
+          # kallerne pinner. Kan verktøyene ikke installeres, stopper steget (fail closed).
+          set -euo pipefail
+          verktoy="${LOCKFIL_DEPS:-$(mktemp -d "${RUNNER_TEMP:-/tmp}/lockfil-verktoy.XXXXXX")}"
+          if [ ! -f "$verktoy/node_modules/yaml/package.json" ] || [ ! -f "$verktoy/node_modules/ini/package.json" ]; then
+            mkdir -p "$verktoy"
+            cat > "$verktoy/package.json" <<'PJ'
+          { "name": "lockfil-register-verktoy", "private": true, "dependencies": { "ini": "5.0.0", "yaml": "2.9.1" } }
+          PJ
+            cat > "$verktoy/package-lock.json" <<'PL'
+          {
+            "name": "lockfil-register-verktoy",
+            "lockfileVersion": 3,
+            "requires": true,
+            "packages": {
+              "": { "name": "lockfil-register-verktoy", "dependencies": { "ini": "5.0.0", "yaml": "2.9.1" } },
+              "node_modules/ini": {
+                "version": "5.0.0",
+                "resolved": "https://registry.npmjs.org/ini/-/ini-5.0.0.tgz",
+                "integrity": "sha512-+N0ngpO3e7cRUWOJAS7qw0IZIVc6XPrW4MlFBdD066F2L4k1L6ker3hLqSq7iXxU5tgS4WGkIUElWn5vogAEnw=="
+              },
+              "node_modules/yaml": {
+                "version": "2.9.1",
+                "resolved": "https://registry.npmjs.org/yaml/-/yaml-2.9.1.tgz",
+                "integrity": "sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw=="
+              }
+            }
+          }
+          PL
+            if ! ( cd "$verktoy" && npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/ --loglevel=error ); then
+              echo "::error::Kunne ikke installere yaml/ini (låst versjon og integritet). Lockfil-sjekken kan ikke kjøres, og stopper derfor PR-en."
+              exit 1
+            fi
+          fi
+          LOCKFIL_DEPS="$verktoy" node - <<'JS'
           'use strict'
           // Lockfiler og registerinnstillinger skal bare peke til npm-registeret eller en hvitelistet kilde.
-          // Fail closed: alt som ikke kan leses, eller har en form vi ikke kjenner, gir rødt.
+          // Fail closed: en fil som ikke kan parses, eller en form vi ikke kjenner, gir rødt.
+          // Parsere: JSON.parse, yaml (strengt, uten alias/merge) og ini (samme som npm), låst versjon og integritet.
           const fs = require('fs')
           const path = require('path')
           const { execFileSync } = require('child_process')
+          const DEPS = path.join(process.env.LOCKFIL_DEPS, 'node_modules')
+          const YAML = require(path.join(DEPS, 'yaml'))
+          const ini = require(path.join(DEPS, 'ini'))
 
           const HVITFIL = '.github/lockfile-allowed-hosts.txt'
           const tillatt = ['https://registry.npmjs.org/', 'https://cdn.sheetjs.com/']
           const LOVLIG_PREFIKS = /^https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?\/[A-Za-z0-9._~/@%+-]*$/
           const brudd = [] // { fil, navn, url }
-          const lesefeil = [] // { fil, linje, tekst }
+          const lesefeil = [] // { fil, tekst }
           const sett = new Set()
           const nyttBrudd = (fil, navn, url) => {
             const k = `${fil}\t${url}`
             if (!sett.has(k)) { sett.add(k); brudd.push({ fil, navn, url }) }
           }
           const kommando = (s) => String(s).replace(/[\r\n]/g, ' ')
+          const erObjekt = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 
           // --- Hviteliste ---
           if (fs.existsSync(HVITFIL)) {
             let ugyldig = false
-            fs.readFileSync(HVITFIL, 'utf8').split(/\r?\n/).forEach((r, i) => {
+            fs.readFileSync(HVITFIL, 'utf8').split(/\r\n|\r|\n/).forEach((r, i) => {
               const l = r.replace(/#.*/, '').replace(/\s+/g, '')
               if (!l) return
               if (LOVLIG_PREFIKS.test(l)) tillatt.push(l)
@@ -246,256 +284,132 @@ jobs:
           const urlOk = (u) => typeof u === 'string' && tillatt.some((p) => u.startsWith(p))
           const lokal = (u) => typeof u === 'string' && (u.startsWith('file:') || u.startsWith('link:'))
           const relativ = (u) => typeof u === 'string' && u !== '' && !u.includes(':')
+          const registerOk = (v) => typeof v === 'string' && urlOk(v.endsWith('/') ? v : `${v}/`)
+          const vertOk = (v) => ['npmjs', 'never', 'always'].includes(v) || (typeof v === 'string' && registerOk(`https://${v}/`))
+          const ingenEnsligCR = (tekst) => { if (/\r(?!\n)/.test(tekst)) throw new Error('enslig CR (linjeskift som parsere tolker ulikt)') }
+
+          // --- YAML: streng parsing, alle dokumenter. Alias, anker, tagger, merge-nøkler og ikke-skalare nøkler avvises. ---
+          function lesYaml(tekst) {
+            ingenEnsligCR(tekst)
+            const dokumenter = YAML.parseAllDocuments(tekst, { merge: false, maxAliasCount: 0, uniqueKeys: true, strict: true, prettyErrors: false })
+            if (!Array.isArray(dokumenter)) throw new Error('ugyldig YAML-strøm')
+            return dokumenter.map((d) => {
+              const problem = d.errors[0] || d.warnings[0]
+              if (problem) throw new Error(problem.message.split('\n')[0])
+              YAML.visit(d, {
+                Alias() { throw new Error('YAML-alias er ikke tillatt') },
+                Pair(_, par) {
+                  if (!YAML.isScalar(par.key)) throw new Error('ikke-skalar nøkkel er ikke tillatt')
+                  if (String(par.key.value) === '<<') throw new Error('merge-nøkkel (<<) er ikke tillatt')
+                },
+                Node(_, n) {
+                  if (n.anchor) throw new Error('YAML-anker er ikke tillatt')
+                  if (n.tag && !/^tag:yaml\.org,2002:(str|map|seq|int|float|bool|null)$/.test(n.tag)) throw new Error(`YAML-tag ${n.tag} er ikke tillatt`)
+                },
+              })
+              return d.toJS({ maxAliasCount: 0 })
+            })
+          }
 
           // --- npm: package-lock.json / npm-shrinkwrap.json ---
           function npmLock(fil, tekst) {
             const d = JSON.parse(tekst)
-            if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error('toppnivået er ikke et objekt')
+            if (!erObjekt(d)) throw new Error('toppnivået er ikke et objekt')
             const sjekk = (navn, p) => {
-              if (!p || typeof p !== 'object' || !('resolved' in p) || p.resolved === null || p.resolved === '') return
+              if (!erObjekt(p) || !('resolved' in p) || p.resolved === null || p.resolved === '') return
               const r = p.resolved
               if (typeof r !== 'string') return nyttBrudd(fil, navn, JSON.stringify(r))
               if (lokal(r) || (p.link === true && relativ(r)) || urlOk(r)) return
               nyttBrudd(fil, navn, r)
             }
             if (d.packages !== undefined) {
-              if (!d.packages || typeof d.packages !== 'object' || Array.isArray(d.packages)) throw new Error('packages er ikke et objekt')
+              if (!erObjekt(d.packages)) throw new Error('packages er ikke et objekt')
               for (const [k, v] of Object.entries(d.packages)) sjekk(k || '(rot)', v)
             }
             // lockfileVersion 1 (og dependencies i versjon 2): nestede dependencies.
             const v1 = (deps) => {
-              if (!deps || typeof deps !== 'object') return
-              for (const [k, v] of Object.entries(deps)) { sjekk(k, v); if (v && typeof v === 'object') v1(v.dependencies) }
+              if (deps === undefined) return
+              if (!erObjekt(deps)) throw new Error('dependencies er ikke et objekt')
+              for (const [k, v] of Object.entries(deps)) { sjekk(k, v); if (erObjekt(v)) v1(v.dependencies) }
             }
             v1(d.dependencies)
           }
 
-          // --- Liten, streng YAML-leser for skalarer og flow-mappinger med skalarer ---
-          // Kaster ved alt den ikke kjenner (alias, anker, tag, nesting, ukjente escapes).
-          function lesSkalar(s, i, stopp) { // returnerer [verdi, nyIndeks]
-            const c = s[i]
-            if (c === "'") {
-              let v = ''; i++
-              for (;;) {
-                if (i >= s.length) throw new Error('uavsluttet streng')
-                if (s[i] === "'") { if (s[i + 1] === "'") { v += "'"; i += 2; continue } return [v, i + 1] }
-                v += s[i++]
-              }
-            }
-            if (c === '"') {
-              let v = ''; i++
-              for (;;) {
-                if (i >= s.length) throw new Error('uavsluttet streng')
-                if (s[i] === '\\') {
-                  const e = s[i + 1]
-                  if (e === '"' || e === '\\' || e === '/') { v += e; i += 2; continue }
-                  throw new Error('ukjent escape i streng')
-                }
-                if (s[i] === '"') return [v, i + 1]
-                v += s[i++]
-              }
-            }
-            if (c === undefined || /[&*!|>%@`{}[\],#]/.test(c)) throw new Error(`ukjent verdi «${s.slice(i, i + 20)}»`)
-            let j = i
-            while (j < s.length && !stopp.includes(s[j]) && !(s[j] === ' ' && s[j + 1] === '#')) j++
-            return [s.slice(i, j).trim(), j]
-          }
-          const hoppMellomrom = (s, i) => { while (s[i] === ' ') i++; return i }
-
-          function lesVerdi(v) { // skalar eller flow-mapping av skalarer, eventuelt etterfulgt av kommentar
-            v = v.trim()
-            let verdi, i
-            if (v[0] === '{') {
-              verdi = {}; i = hoppMellomrom(v, 1)
-              if (v[i] === '}') i++
-              else for (;;) {
-                let k; [k, i] = lesSkalar(v, i, ':,}')
-                i = hoppMellomrom(v, i)
-                if (v[i] !== ':' ) throw new Error('mangler : i flow-mapping')
-                i = hoppMellomrom(v, i + 1)
-                let x; [x, i] = lesSkalar(v, i, ',}')
-                if (Object.prototype.hasOwnProperty.call(verdi, k)) throw new Error(`dobbel nøkkel ${k}`)
-                verdi[k] = x
-                i = hoppMellomrom(v, i)
-                if (v[i] === ',') { i = hoppMellomrom(v, i + 1); continue }
-                if (v[i] === '}') { i++; break }
-                throw new Error('uavsluttet flow-mapping')
-              }
-            } else {
-              [verdi, i] = lesSkalar(v, 0, '')
-            }
-            const rest = v.slice(i).trim()
-            if (rest && !rest.startsWith('#')) throw new Error(`uventet tekst etter verdi «${rest.slice(0, 20)}»`)
-            return verdi
-          }
-
-          // «nøkkel: verdi» på én linje (uten innrykk). Returnerer null hvis linja ikke er en enkel nøkkel.
-          function lesNokkel(innhold) {
-            if (/^[?\-&*!|>%@`{[]/.test(innhold) || innhold.startsWith('<<')) return null
-            let k, i
-            if (innhold[0] === "'" || innhold[0] === '"') {
-              try { [k, i] = lesSkalar(innhold, 0, '') } catch { return null }
-            } else {
-              // Plain nøkkel slutter ved første «: » eller «:» sist på linja (YAML), så «pk@https://…:» er én nøkkel.
-              const m = innhold.match(/:( |$)/)
-              if (!m || / #/.test(innhold.slice(0, m.index))) return null
-              k = innhold.slice(0, m.index).trim(); i = m.index
-            }
-            if (innhold[i] !== ':' || (innhold[i + 1] !== undefined && innhold[i + 1] !== ' ')) return null
-            if (k === '' || k === '<<') return null
-            return { nokkel: k, verdi: innhold.slice(i + 1).trim() }
-          }
-
-          // --- pnpm-lock.yaml: hver packages.<pakke>.resolution ---
-          function pnpmLock(fil, tekst) {
-            const linjer = tekst.replace(/^﻿/, '').split(/\r?\n/)
-            let iPakker = false; let pakkerSett = false
-            let pk = null // { navn, linje, res, sisteTom, resBlokk }
-            const avsluttPakke = () => {
-              if (!pk) return
-              if (pk.res === undefined) throw Object.assign(new Error(`pakken ${pk.navn} mangler resolution`), { linje: pk.linje })
-              vurder(fil, pk.navn, pk.res)
-              pk = null
-            }
-            linjer.forEach((raw, n) => {
-              const feil = (t) => { throw Object.assign(new Error(t), { linje: n + 1 }) }
-              if (/^\s*(#.*)?$/.test(raw)) return
-              const innrykk = raw.match(/^ */)[0].length
-              if (raw[innrykk] === '\t') feil('tab i innrykk')
-              const innhold = raw.slice(innrykk).replace(/\s+$/, '')
-              if (innrykk === 0) {
-                avsluttPakke()
-                if (innhold === '---') { iPakker = false; pakkerSett = false; return }
-                const kv = lesNokkel(innhold)
-                if (!kv) feil(`ukjent linje på toppnivå «${innhold.slice(0, 30)}»`)
-                iPakker = kv.nokkel === 'packages'
-                if (iPakker) {
-                  if (pakkerSett) feil('packages finnes to ganger')
-                  pakkerSett = true
-                  if (kv.verdi !== '' && kv.verdi !== '{}') feil('packages må være en blokk-mapping')
-                }
-                return
-              }
-              if (!iPakker) return
-              if (innrykk === 2) {
-                avsluttPakke()
-                const kv = lesNokkel(innhold)
-                if (!kv) feil(`ukjent pakkenøkkel «${innhold.slice(0, 30)}»`)
-                if (kv.verdi !== '') feil(`pakken ${kv.nokkel} må være en blokk-mapping`)
-                pk = { navn: kv.nokkel, linje: n + 1, res: undefined, sisteTom: false, resBlokk: null }
-                return
-              }
-              if (!pk) feil('uventet innrykk under packages')
-              if (innrykk === 4) {
-                pk.resBlokk = null
-                const kv = lesNokkel(innhold)
-                if (!kv) feil(`ukjent linje i pakken ${pk.navn}: «${innhold.slice(0, 30)}»`)
-                pk.sisteTom = kv.verdi === ''
-                if (kv.nokkel !== 'resolution') return
-                if (pk.res !== undefined) feil(`pakken ${pk.navn} har resolution to ganger`)
-                if (kv.verdi === '') { pk.res = {}; pk.resBlokk = pk.res; return }
-                let v
-                try { v = lesVerdi(kv.verdi) } catch (e) { feil(`resolution i ${pk.navn}: ${e.message}`) }
-                if (!v || typeof v !== 'object') feil(`resolution i ${pk.navn} er ikke en mapping`)
-                pk.res = v
-                return
-              }
-              if (pk.resBlokk) {
-                if (innrykk !== 6) feil(`uventet innrykk i resolution for ${pk.navn}`)
-                const kv = lesNokkel(innhold)
-                if (!kv || kv.verdi === '') feil(`ukjent linje i resolution for ${pk.navn}`)
-                let v
-                try { v = lesVerdi(kv.verdi) } catch (e) { feil(`resolution i ${pk.navn}: ${e.message}`) }
-                if (typeof v !== 'string') feil(`resolution.${kv.nokkel} i ${pk.navn} er ikke en skalar`)
-                if (Object.prototype.hasOwnProperty.call(pk.resBlokk, kv.nokkel)) feil(`dobbel nøkkel ${kv.nokkel} i resolution for ${pk.navn}`)
-                pk.resBlokk[kv.nokkel] = v
-                return
-              }
-              // Dypere linjer er bare lov som barn av en nøkkel uten verdi på samme linje (dependencies:, peerDependenciesMeta: …).
-              if (innrykk < 6 || innrykk % 2 !== 0 || !pk.sisteTom) feil(`uventet innrykk i pakken ${pk.navn}`)
-            })
-            avsluttPakke()
-          }
-
+          // --- pnpm-lock.yaml: hver packages.<pakke>.resolution i hvert dokument ---
           // Tillatte former: bare integrity; tarball som er hvitelistet eller lokal; lokal directory. Alt annet er brudd.
           function vurder(fil, navn, res) {
+            if (!erObjekt(res) || !Object.values(res).every((v) => typeof v === 'string')) {
+              return nyttBrudd(fil, navn, `resolution ${JSON.stringify(res)}`)
+            }
             const nokler = Object.keys(res).sort().join(',')
             if (nokler === 'integrity' && res.integrity) return
             if ((nokler === 'tarball' || nokler === 'integrity,tarball') && (urlOk(res.tarball) || lokal(res.tarball))) return
             if (nokler === 'directory,type' && res.type === 'directory' && relativ(res.directory)) return
             nyttBrudd(fil, navn, res.repo || res.tarball || res.directory || `resolution ${JSON.stringify(res)}`)
           }
+          function pnpmLock(fil, tekst) {
+            for (const d of lesYaml(tekst)) {
+              if (d === null || d === undefined) continue
+              if (!erObjekt(d)) throw new Error('dokumentet er ikke en mapping')
+              if (d.packages === undefined || d.packages === null) continue
+              if (!erObjekt(d.packages)) throw new Error('packages er ikke en mapping')
+              for (const [navn, p] of Object.entries(d.packages)) {
+                if (!erObjekt(p)) throw new Error(`pakken ${navn} er ikke en mapping`)
+                if (!('resolution' in p)) throw new Error(`pakken ${navn} mangler resolution`)
+                vurder(fil, navn, p.resolution)
+              }
+            }
+          }
 
           // --- Registerinnstillinger ---
-          function registerOk(v) {
-            if (typeof v !== 'string') return false
-            return urlOk(v.endsWith('/') ? v : `${v}/`)
+          // Nøkler som påvirker registeret: registry, @scope:registry, replace-registry-host (pnpm: registries, replaceRegistryHost).
+          // Andre nøkler som nevner «registr» er ukjente og gir brudd (fail closed). Unntak: //vert/:… er auth per register.
+          function registerNokkel(fil, navn, v, nokkel) {
+            const n = nokkel.toLowerCase().replace(/[-_]/g, '')
+            if (n === 'registry' || /^@[^:]+:registry$/.test(n)) { if (!registerOk(v)) nyttBrudd(fil, navn, typeof v === 'string' ? v : JSON.stringify(v)) }
+            else if (n === 'replaceregistryhost') { if (!vertOk(v)) nyttBrudd(fil, navn, typeof v === 'string' ? v : JSON.stringify(v)) }
+            else if (n === 'registries') {
+              if (!erObjekt(v)) return nyttBrudd(fil, navn, JSON.stringify(v))
+              for (const [k, x] of Object.entries(v)) if (!registerOk(x)) nyttBrudd(fil, `${navn}.${k}`, typeof x === 'string' ? x : JSON.stringify(x))
+            } else if (n.includes('registr')) nyttBrudd(fil, navn, `ukjent registerinnstilling (${typeof v === 'string' ? v : JSON.stringify(v)})`)
           }
           function npmrc(fil, tekst) {
-            tekst.split(/\r?\n/).forEach((r) => {
-              const l = r.trim()
-              if (!l || l.startsWith('#') || l.startsWith(';')) return
-              const m = l.match(/^([^=]+?)\s*=\s*(.*)$/)
-              if (!m) return
-              const k = m[1].trim().toLowerCase()
-              const v = m[2].trim().replace(/^(['"])(.*)\1$/, '$2')
-              if (k === 'registry' || /^@[^:]+:registry$/.test(k)) {
-                if (!registerOk(v)) nyttBrudd(fil, m[1].trim(), v)
-              } else if (k === 'replace-registry-host') {
-                if (!['npmjs', 'never', 'always'].includes(v) && !registerOk(`https://${v}/`)) nyttBrudd(fil, m[1].trim(), v)
+            ingenEnsligCR(tekst)
+            const d = ini.parse(tekst)
+            const gaa = (obj, prefiks) => {
+              for (const [k, v] of Object.entries(obj)) {
+                const navn = prefiks ? `[${prefiks}] ${k}` : k
+                if (k.startsWith('//')) continue
+                if (erObjekt(v)) {
+                  // Seksjoner brukes ikke av npm, men en registerinnstilling der er uventet: fail closed.
+                  gaa(v, navn)
+                  continue
+                }
+                if (prefiks && k.toLowerCase().includes('registr')) { nyttBrudd(fil, navn, 'registerinnstilling i ini-seksjon'); continue }
+                registerNokkel(fil, navn, v, k)
               }
-            })
+            }
+            gaa(d, '')
           }
           function packageJson(fil, tekst) {
             const d = JSON.parse(tekst)
-            if (!d || typeof d !== 'object') return
-            const pc = d.publishConfig
-            if (pc && typeof pc === 'object') {
-              for (const [k, v] of Object.entries(pc)) {
-                if (k === 'registry' || /^@[^:]+:registry$/.test(k)) if (!registerOk(v)) nyttBrudd(fil, `publishConfig.${k}`, String(v))
-              }
+            if (!erObjekt(d)) return
+            if (d.publishConfig !== undefined) {
+              if (!erObjekt(d.publishConfig)) throw new Error('publishConfig er ikke et objekt')
+              for (const [k, v] of Object.entries(d.publishConfig)) registerNokkel(fil, `publishConfig.${k}`, v, k)
             }
-            const p = d.pnpm
-            if (p && typeof p === 'object') {
-              if ('registry' in p && !registerOk(p.registry)) nyttBrudd(fil, 'pnpm.registry', String(p.registry))
-              if ('registries' in p) {
-                if (!p.registries || typeof p.registries !== 'object') nyttBrudd(fil, 'pnpm.registries', JSON.stringify(p.registries))
-                else for (const [k, v] of Object.entries(p.registries)) if (!registerOk(v)) nyttBrudd(fil, `pnpm.registries.${k}`, String(v))
-              }
+            if (d.pnpm !== undefined) {
+              if (!erObjekt(d.pnpm)) throw new Error('pnpm er ikke et objekt')
+              for (const [k, v] of Object.entries(d.pnpm)) registerNokkel(fil, `pnpm.${k}`, v, k)
             }
           }
-          // pnpm-workspace.yaml: registry/registries/replaceRegistryHost på toppnivå (pnpm 10 leser innstillinger herfra).
+          // pnpm-workspace.yaml: pnpm 10 leser innstillinger her. Toppnivået må være en mapping.
           function pnpmWorkspace(fil, tekst) {
-            const linjer = tekst.replace(/^﻿/, '').split(/\r?\n/)
-            let blokk = null
-            linjer.forEach((raw, n) => {
-              if (/^\s*(#.*)?$/.test(raw)) return
-              const innrykk = raw.match(/^ */)[0].length
-              const innhold = raw.slice(innrykk).replace(/\s+$/, '')
-              if (innrykk === 0) {
-                blokk = null
-                const kv = lesNokkel(innhold)
-                if (!kv) return
-                const k = kv.nokkel.toLowerCase().replace(/-/g, '')
-                if (!['registry', 'registries', 'replaceregistryhost'].includes(k) && !/^@[^:]+:registry$/.test(k)) return
-                if (kv.verdi === '') { blokk = kv.nokkel; return }
-                let v
-                try { v = lesVerdi(kv.verdi) } catch (e) { throw Object.assign(new Error(`${kv.nokkel}: ${e.message}`), { linje: n + 1 }) }
-                const verdier = typeof v === 'object' ? Object.entries(v) : [[null, v]]
-                for (const [sk, sv] of verdier) {
-                  const navn = sk ? `${kv.nokkel}.${sk}` : kv.nokkel
-                  if (k === 'replaceregistryhost') { if (!['npmjs', 'never', 'always'].includes(sv) && !registerOk(`https://${sv}/`)) nyttBrudd(fil, navn, sv) }
-                  else if (!registerOk(sv)) nyttBrudd(fil, navn, sv)
-                }
-                return
-              }
-              if (!blokk) return
-              const kv = lesNokkel(innhold)
-              if (!kv || innrykk !== 2 || kv.verdi === '') throw Object.assign(new Error(`ukjent linje under ${blokk}`), { linje: n + 1 })
-              let v
-              try { v = lesVerdi(kv.verdi) } catch (e) { throw Object.assign(new Error(`${blokk}: ${e.message}`), { linje: n + 1 }) }
-              if (!registerOk(v)) nyttBrudd(fil, `${blokk}.${kv.nokkel}`, String(v))
-            })
+            for (const d of lesYaml(tekst)) {
+              if (d === null || d === undefined) continue
+              if (!erObjekt(d)) throw new Error('dokumentet er ikke en mapping')
+              for (const [k, v] of Object.entries(d)) registerNokkel(fil, k, v, k)
+            }
           }
 
           // --- Filer sporet av git (ikke node_modules) ---
@@ -511,12 +425,12 @@ jobs:
             else if (b === 'package.json') leser = packageJson
             else if (b === 'pnpm-workspace.yaml') leser = pnpmWorkspace
             if (!leser || !fs.existsSync(f)) continue
-            try { leser(f, fs.readFileSync(f, 'utf8')) } catch (e) { lesefeil.push({ fil: f, linje: e.linje, tekst: e.message }) }
+            try { leser(f, fs.readFileSync(f, 'utf8')) } catch (e) { lesefeil.push({ fil: f, tekst: e.message }) }
           }
 
           console.log(`${lockfiler.length} lockfil(er) sjekket. Tillatte kilder: ${tillatt.join(' ')}`)
           for (const l of lesefeil) {
-            console.log(`::error file=${l.fil}${l.linje ? `,line=${l.linje}` : ''}::${l.fil} kunne ikke leses (${kommando(l.tekst)}). En fil som ikke kan leses, kan ikke sjekkes, og stopper derfor PR-en.`)
+            console.log(`::error file=${l.fil}::${l.fil} kunne ikke leses (${kommando(l.tekst)}). En fil som ikke kan leses, kan ikke sjekkes, og stopper derfor PR-en.`)
           }
           if (brudd.length) {
             console.log(`::error::Lockfiler eller registerinnstillinger henter pakker fra andre steder enn npm-registeret (${brudd.length} treff). Pakkene og URL-ene står under.`)
