@@ -106,4 +106,56 @@ har "https://evil.example.com/ondsinnet-1.0.0.tgz"
 har "https://annen.example.com/flerlinje-1.0.0.tgz"
 har "pnpm-lock.yaml"
 
+R=$(repo pnpm-git pnpm-git)
+kjor "pnpm: git-resolution (inline og blokk) stopper PR-en" 1 "$R"
+har "https://github.com/eksempel/fra-git.git"
+har "https://git.example.com/blokk-git.git"
+mangler "zod@4.1.12"
+
+R=$(repo pnpm-ugyldig pnpm-ugyldig)
+kjor "pnpm: flerlinjet flow-mapping kan ikke leses og gir rødt (fail closed)" 1 "$R"
+har "kunne ikke leses"
+
+# pnpm-lockfil laget i testen: én pakke med gitt innhold (linjene etter pakkenøkkelen).
+pnpm_med() { # repo-navn linjer...
+  local r="$TMP/repo-$1"; shift
+  mkdir -p "$r"; git -C "$r" init -q
+  { printf "lockfileVersion: '9.0'\n\npackages:\n\n  pk@1.0.0:\n"; printf '%s\n' "$@"; } > "$r/pnpm-lock.yaml"
+  git -C "$r" add -A; echo "$r"
+}
+kjor "pnpm: ukjent nøkkel i resolution gir rødt" 1 "$(pnpm_med uk1 '    resolution: {integrity: sha512-A, registry: https://evil.example.com/}')"
+kjor "pnpm: pakke uten resolution gir rødt" 1 "$(pnpm_med uk2 '    version: 1.0.0')"
+kjor "pnpm: resolution med dypere innrykk enn forventet gir rødt" 1 "$(pnpm_med uk3 '      resolution: {tarball: https://evil.example.com/x.tgz}')"
+kjor "pnpm: YAML-alias i resolution gir rødt" 1 "$(pnpm_med uk4 '    resolution: *a')"
+kjor "pnpm: merge-nøkkel i pakken gir rødt" 1 "$(pnpm_med uk5 '    <<: *a' '    resolution: {integrity: sha512-A}')"
+kjor "pnpm: to resolution-nøkler gir rødt" 1 "$(pnpm_med uk6 '    resolution: {integrity: sha512-A}' "    'resolution': {tarball: https://evil.example.com/x.tgz}")"
+kjor "pnpm: quoted tarball med komma kan ikke lure parseren (en naiv split ville sett sheetjs sist)" 1 "$(pnpm_med uk7 "    resolution: {tarball: 'https://evil.example.com/y.tgz, tarball: https://cdn.sheetjs.com/x.tgz'}")"
+har "https://evil.example.com/y.tgz, tarball: https://cdn.sheetjs.com/x.tgz"
+kjor "pnpm: directory-resolution med URL gir rødt" 1 "$(pnpm_med uk8 '    resolution: {directory: https://evil.example.com/x, type: directory}')"
+kjor "pnpm: tab i innrykk gir rødt" 1 "$(pnpm_med uk9 "$(printf '\t  resolution: {integrity: sha512-A}')")"
+
+echo "== Registerinnstillinger (.npmrc, .pnpmrc, package.json, pnpm-workspace.yaml)"
+# reg navn fil innhold: repo med ren lockfil og én konfigurasjonsfil.
+reg() {
+  local r; r=$(repo "reg-$1" ren); mkdir -p "$r/$(dirname "$2")"
+  printf '%s\n' "$3" > "$r/$2"; git -C "$r" add -A; echo "$r"
+}
+kjor ".npmrc med allow-remote=all og npm-registeret er OK" 0 "$(reg ok1 .npmrc "$(printf 'allow-remote=all\nregistry=https://registry.npmjs.org\nengine-strict=true')")"
+kjor ".npmrc med replace-registry-host=never er OK" 0 "$(reg ok2 .npmrc 'replace-registry-host=never')"
+kjor ".npmrc med fremmed registry gir rødt" 1 "$(reg npm1 .npmrc 'registry=https://evil.example.com/')"
+har ".npmrc"; har "https://evil.example.com/"
+kjor ".npmrc med fremmed @scope:registry gir rødt" 1 "$(reg npm2 apps/web/.npmrc '@firma:registry = "https://evil.example.com/npm/"')"
+har "@firma:registry"
+kjor ".npmrc med replace-registry-host til fremmed vert gir rødt" 1 "$(reg npm3 .npmrc 'replace-registry-host=evil.example.com')"
+kjor ".npmrc med registry fra miljøvariabel gir rødt" 1 "$(reg npm4 .npmrc 'registry=${NPM_REGISTRY}')"
+kjor ".pnpmrc med fremmed registry gir rødt" 1 "$(reg npm5 .pnpmrc 'registry=https://evil.example.com/')"
+kjor "package.json publishConfig.registry fremmed gir rødt" 1 "$(reg pj1 package.json '{"name":"x","publishConfig":{"registry":"https://evil.example.com/"}}')"
+har "publishConfig.registry"
+kjor "package.json pnpm.registry fremmed gir rødt" 1 "$(reg pj2 package.json '{"name":"x","pnpm":{"registry":"https://evil.example.com/"}}')"
+kjor "package.json uten registerinnstillinger er OK" 0 "$(reg pj3 package.json '{"name":"x","pnpm":{"overrides":{"a":"1.0.0"}}}')"
+kjor "package.json som ikke kan leses gir rødt" 1 "$(reg pj4 package.json '{ "name": ')"
+kjor "pnpm-workspace.yaml med fremmed registry gir rødt" 1 "$(reg pw1 pnpm-workspace.yaml "$(printf "packages:\n  - apps/*\nregistry: https://evil.example.com/")")"
+kjor "pnpm-workspace.yaml med fremmed scoped register (registries) gir rødt" 1 "$(reg pw2 pnpm-workspace.yaml "$(printf "registries:\n  '@firma': https://evil.example.com/")")"
+kjor "pnpm-workspace.yaml uten registerinnstillinger er OK" 0 "$(reg pw3 pnpm-workspace.yaml "$(printf "packages:\n  - apps/*\nonlyBuiltDependencies:\n  - esbuild")")"
+
 echo "Alle $ok tester grønne."

@@ -1,3 +1,23 @@
+---
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    configDependencies: {}
+    packageManagerDependencies:
+      pnpm:
+        specifier: 10.20.0
+        version: 10.20.0
+
+packages:
+
+  pnpm@10.20.0:
+    resolution: {integrity: sha512-HHHH}
+    engines: {node: '>=18.12'}
+    hasBin: true
+
+---
 lockfileVersion: '9.0'
 
 settings:
@@ -20,10 +40,31 @@ packages:
   xlsx@https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz:
     resolution: {tarball: https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz}
     version: 0.20.3
+    engines: {node: '>=0.8'}
+    hasBin: true
 
   lokal@file:vendor/lokal.tgz:
     resolution: {integrity: sha512-GGGG, tarball: file:vendor/lokal.tgz}
     version: 1.0.0
 
+  arbeidsflate@file:packages/arbeidsflate:
+    resolution: {directory: packages/arbeidsflate, type: directory}
+
+  '@scope/blokk@1.0.0':
+    resolution:
+      integrity: sha512-IIII
+    peerDependencies:
+      react: '>=18'
+    peerDependenciesMeta:
+      react:
+        optional: true
+    deprecated: 'Erstattet av @scope/ny: bruk den i stedet'
+    cpu: [x64]
+    os: [darwin, linux]
+
   zod@4.1.12:
     resolution: {integrity: sha512-AAAA}
+
+snapshots:
+
+  zod@4.1.12: {}

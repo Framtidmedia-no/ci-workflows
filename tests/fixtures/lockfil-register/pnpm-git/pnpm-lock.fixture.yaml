@@ -1,0 +1,35 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      fra-git:
+        specifier: github:eksempel/fra-git#0123456789abcdef0123456789abcdef01234567
+        version: https://codeload.github.com/eksempel/fra-git/tar.gz/0123456789abcdef0123456789abcdef01234567
+      blokk-git:
+        specifier: git+https://git.example.com/blokk-git.git
+        version: git+https://git.example.com/blokk-git.git#abcdef0
+      zod:
+        specifier: ^4.0.0
+        version: 4.1.12
+
+packages:
+
+  fra-git@https://codeload.github.com/eksempel/fra-git/tar.gz/0123456789abcdef0123456789abcdef01234567:
+    resolution: {commit: 0123456789abcdef0123456789abcdef01234567, repo: https://github.com/eksempel/fra-git.git, type: git}
+    version: 1.0.0
+
+  blokk-git@git+https://git.example.com/blokk-git.git#abcdef0:
+    resolution:
+      commit: abcdef0
+      repo: https://git.example.com/blokk-git.git
+      type: git
+    version: 2.0.0
+
+  zod@4.1.12:
+    resolution: {integrity: sha512-AAAA}

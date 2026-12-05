@@ -138,12 +138,21 @@ Kompenserende kontroll for `npmrc: "allow-remote=all"` i `renovate-config` (npm 
 fra en vilkårlig URL skal ikke kunne gli gjennom. Steget ligger i `audit`-jobben i `sikkerhet.yml` og kjøres derfor i alle repoer
 som kaller den, også via den påkrevde `krav-sikkerhet` fra `ci-krav`. Ingen input trengs.
 
-- Sjekker hver `package-lock.json`, `npm-shrinkwrap.json` og `pnpm-lock.yaml` som er sporet av git (ikke under `node_modules/`).
-- npm: alle `packages.*.resolved` (lockfileVersion 2/3), og nestede `dependencies.*.resolved` i versjon 1.
-  pnpm: alle `tarball:`-felter. Git-oppløsninger i pnpm (`type: git`) sjekkes ikke (ingen repoer bruker det per 05.12.2026).
+- Logikken er ett node-script i workflowen (ingen avhengigheter, følger SHA-en kallerne pinner). Alt leses **fail closed**:
+  en fil som ikke kan leses, eller en form skriptet ikke kjenner, gir rødt.
+- Sjekker filer sporet av git (ikke under `node_modules/`):
+  - `package-lock.json`/`npm-shrinkwrap.json` (JSON.parse): alle `packages.*.resolved`, og nestede `dependencies.*.resolved` (v1).
+  - `pnpm-lock.yaml`: hver `packages.<pakke>.resolution`, lest av en streng parser for pnpm sitt format (flere dokumenter med
+    `---` støttes). OK er bare: kun `integrity`, `tarball` som er hvitelistet eller `file:`/`link:`, eller lokal
+    `{directory, type: directory}`. Git (`repo`/`commit`/`type: git`), ukjente nøkler, manglende resolution, alias/anker,
+    merge-nøkler, tab-innrykk og flerlinjet flow-mapping gir rødt.
+  - `.npmrc`/`.pnpmrc`: `registry=`, `@scope:registry=` og `replace-registry-host=` (`npmjs`/`never`/`always` eller en
+    hvitelistet vert). `allow-remote=all` og andre innstillinger påvirkes ikke.
+  - `package.json`: `publishConfig.registry`/`publishConfig.@scope:registry`, `pnpm.registry` og `pnpm.registries`.
+  - `pnpm-workspace.yaml`: `registry`, `registries` og `replaceRegistryHost` på toppnivå.
 - Tillatt: `https://registry.npmjs.org/`, `https://cdn.sheetjs.com/` (xlsx), lokale `file:`/`link:`, workspace-lenker
-  (`link: true` med relativ sti) og oppføringer uten `resolved`. Alt annet, også `http://`, `git+ssh://` og
-  `https://registry.npmjs.org.evil.com/`, gir rødt med pakke og URL i feilmeldingen. En lockfil som ikke er gyldig JSON gir også rødt.
+  (`link: true` med relativ sti) og oppføringer uten `resolved`. Alt annet, også `http://`, `git+ssh://`, `${MILJØVARIABEL}` og
+  `https://registry.npmjs.org.evil.com/`, gir rødt med pakke/innstilling og URL i feilmeldingen.
 - **Hviteliste per repo:** `.github/lockfile-allowed-hosts.txt`, én URL-prefiks per linje, `#` er kommentar. Formen må være
   `https://vert/` (https, `/` rett etter verten, ingen `@` eller jokertegn), ellers feiler steget. Filen endres i en vanlig PR og
   bør gjennomgås som en sikkerhetsendring.
