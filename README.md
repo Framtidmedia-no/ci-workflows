@@ -294,8 +294,10 @@ Apper som antar faste porter (`http://127.0.0.1:54321`, `...:54322`) må i stede
   database:
     needs: runner
     if: ${{ !cancelled() }}
-    # Egne runnere først, GitHub-runner som fallback og ved fork (se «Egne jobber som bruker velg-runner direkte» under).
-    runs-on: ${{ (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON(needs.runner.outputs.etiketter || '"ubuntu-latest"') }}
+    # Egne runnere først, GitHub-runner som fallback, ved fork og for sentry/*-brancher (se «Egne jobber som bruker velg-runner direkte» under).
+    runs-on: ${{ startsWith(github.head_ref || github.ref_name, 'sentry/') && 'ubuntu-latest' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON(needs.runner.outputs.etiketter || '"ubuntu-latest"') }}
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@<sha>
       - uses: supabase/setup-cli@<sha>
