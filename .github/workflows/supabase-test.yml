@@ -48,7 +48,16 @@ on:
         description: 'FRA-2060: hopp over pgTAP (fra tree-gronn.yml, output hopp-supabase). Jobben blir «skipped» og beholder sjekknavnet. Drift-sjekken kjører alltid.'
         type: boolean
         default: false
+      concurrency-suffiks:
+        description: 'FRA-947: ekstra del av concurrency-gruppen. Trengs bare når samme kallerfil kaller workflowen flere ganger mot samme working-directory (ellers avbryter de hverandre).'
+        type: string
+        default: ''
 
+# FRA-947: ny push avbryter forrige kjøring på samme PR (sparer Actions-minutter). Gruppen har eget prefiks, så den
+# aldri kolliderer med kallerens concurrency-gruppe. Push til dev/main avbrytes aldri.
+concurrency:
+  group: cw-supabase-test-${{ github.repository }}-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.working-directory }}-${{ inputs.concurrency-suffiks }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 

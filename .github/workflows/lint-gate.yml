@@ -82,6 +82,11 @@ env:
   SAFECHAIN_VERSION: '1.5.30'
   SAFECHAIN_INSTALLER_SHA256: 'c2e65ef2ae0d51cd120866297089dde88a148a0e8a4816a111c43bd60ab8293d'
 
+# FRA-947: ny push avbryter forrige kjøring på samme PR (sparer Actions-minutter). Gruppen har eget prefiks, så den
+# aldri kolliderer med kallerens concurrency-gruppe. Push til dev/main avbrytes aldri.
+concurrency:
+  group: cw-lint-gate-${{ github.repository }}-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   # FRA-947: egne runnere først, GitHub sine når de er opptatt. Kallende jobb må ha `actions: read`
   # for at valget skal kunne se køen; uten det brukes GitHub sine runnere. Se velg-runner.yml.

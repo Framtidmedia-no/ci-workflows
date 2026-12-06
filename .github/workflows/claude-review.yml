@@ -38,6 +38,11 @@ on:
       CLAUDE_REVIEW_API_KEY:
         required: false
 
+# FRA-947: ny push avbryter forrige kjøring på samme PR (sparer Actions-minutter). Gruppen har eget prefiks, så den
+# aldri kolliderer med kallerens concurrency-gruppe. Push til dev/main avbrytes aldri.
+concurrency:
+  group: cw-claude-review-${{ github.repository }}-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
   pull-requests: write

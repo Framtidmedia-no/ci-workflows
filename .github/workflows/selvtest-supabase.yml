@@ -48,6 +48,7 @@ jobs:
     name: samtidig kjøring mot grønn fixture (ingen portkollisjon)
     uses: ./.github/workflows/supabase-test.yml
     with:
+      concurrency-suffiks: parallell
       working-directory: tests/fixtures/gronn
       guard-ref: ${{ github.event.pull_request.head.sha || github.sha }}
     permissions:
