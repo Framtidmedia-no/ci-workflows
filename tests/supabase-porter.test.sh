@@ -246,6 +246,42 @@ UTEN_NOKLER=1 kjor_start c && feil "skulle feilet uten nøkler fra supabase stat
 grep -q 'anon- og service_role-nøkkel' "$TMP/ut" || feil "mangler tydelig feilmelding for manglende nøkler"
 bestatt "manglende nøkler fra supabase status gir tydelig feil"
 
+# --- 6f. auth av i config.toml (FRA-1838): `supabase status` gir ingen nøkler, og det skal ikke feile; nøklene står tomme
+lag_prosjekt g <<'T'
+project_id = "auth-av"
+
+[auth]
+enabled = false
+
+[storage]
+enabled = false
+T
+UTEN_NOKLER=1 kjor_start g || { cat "$TMP/ut" >&2; feil "start skulle lykkes uten nøkler når [auth] enabled = false"; }
+[ -z "$(ut anon-key)" ] && [ -z "$(ut service-role-key)" ] || feil "nøkler skulle stå tomme med auth av"
+[ -z "$(env_ SUPABASE_ANON_KEY)" ] && [ -z "$(env_ SUPABASE_SERVICE_ROLE_KEY)" ] || feil "miljønøkler skulle stå tomme med auth av"
+! grep -q '::add-mask::' "$TMP/ut" || feil "ingenting å maskere med auth av"
+# kommentar og enabled i andre seksjoner skal ikke lure sjekken
+lag_prosjekt h <<'T'
+project_id = "auth-pa"
+
+[storage]
+enabled = false
+
+[auth]
+# enabled = false
+enabled = true
+T
+UTEN_NOKLER=1 kjor_start h && feil "auth på og ingen nøkler skulle feilet"
+lag_prosjekt i <<'T'
+project_id = "auth-pa-eksplisitt"
+
+[auth]
+enabled = true
+T
+UTEN_NOKLER=1 kjor_start i && feil "auth enabled = true uten nøkler skulle feilet"
+grep -q 'anon- og service_role-nøkkel' "$TMP/ut" || feil "mangler feilmelding for auth på"
+bestatt "auth av: nøklene kreves ikke og står tomme; auth på (også eksplisitt): nøklene kreves fortsatt"
+
 # --- 7. config.toml mangler: tydelig feil
 rm -rf "${TMP:?}/d"; mkdir -p "$TMP/d/supabase"
 kjor_start d && feil "skulle feilet uten config.toml"
