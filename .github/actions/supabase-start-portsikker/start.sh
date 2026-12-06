@@ -107,7 +107,11 @@ status="$(supabase status -o env 2>/dev/null || true)"
 hent() { printf '%s\n' "$status" | grep -m1 "^$1=" | cut -d= -f2- | tr -d '"' || true; }
 anon="$(hent ANON_KEY)"; [ -n "$anon" ] || anon="$(hent PUBLISHABLE_KEY)"
 service="$(hent SERVICE_ROLE_KEY)"; [ -n "$service" ] || service="$(hent SECRET_KEY)"
-if [ -z "$anon" ] || [ -z "$service" ]; then
+# Nøklene kreves bare når auth er på. Med [auth] enabled = false (FRA-1838) gir `supabase status` ingen nøkler, og de står tomme.
+auth_paa="$(awk '/^[[:space:]]*\[/ { s = $0; sub(/^[[:space:]]*\[/, "", s); sub(/\][[:space:]]*(#.*)?$/, "", s); sec = s; next }
+  sec == "auth" && /^[[:space:]]*enabled[[:space:]]*=[[:space:]]*false([[:space:]]|#|$)/ { av = 1 }
+  END { print av ? "nei" : "ja" }' "$orig")"
+if [ "$auth_paa" = ja ] && { [ -z "$anon" ] || [ -z "$service" ]; }; then
   echo "::error::supabase status ga ikke anon- og service_role-nøkkel"
   exit 1
 fi
