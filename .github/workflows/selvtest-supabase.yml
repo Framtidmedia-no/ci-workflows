@@ -55,7 +55,7 @@ jobs:
   # FRA-2339: start-/stopp-actionene brukt direkte i en jobb (slik repoenes egne E2E- og databasejobber gjør), ikke via supabase-test.yml.
   # Sjekker at outputs og miljøvariabler peker på den kjørende stacken, og at opprydding fjerner alt.
   action-fixture:
-    name: start-/stopp-actionene: outputs og miljøvariabler mot grønn fixture
+    name: start-/stopp-actionene gir riktige outputs og miljøvariabler (grønn fixture)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
