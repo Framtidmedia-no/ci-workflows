@@ -224,7 +224,7 @@ Kundedata-nivået i sikkerhetsstandarden, som påkrevd PR-sjekk i repoer med Sup
    `storage.objects` og realtime-publikasjonen; resten (`studio`, `imgproxy`, `vector`, `edge-runtime`, `logflare`, `supavisor`,
    `mailpit`, `postgres-meta`) startes ikke. Jobben krever `supabase/config.toml` (ikke `config.jsonc`).
    Start og opprydding er flyttet ut i actionene `supabase-start-portsikker` og `supabase-stopp-portsikker` (egen seksjon under),
-   som workflowen henter fra `guard-ref` (en reusable workflow kan ikke bruke `./` mot dette repoet).
+   (skriptene start.sh/stopp.sh kjøres via `$GITHUB_ACTION_PATH`, så de er låst til samme SHA som actionen). `supabase-test.yml` har samme logikk innlinet, så kallerens SHA-pin av workflowen dekker koden; testen sjekker at innlinet og action er identiske. Bruk alltid 40-tegns SHA, aldri `@main`.
    **Runner:** `runs-on`-inputen er tom som standard og betyr kallerens `vars.CI_RUNS_ON` (egne runnere), ellers `ubuntu-latest`,
    bak hele FRA-2060-vakten (samme uttrykk som `velg-runner.yml`: sentry/*, fork, bot, avhengighetsbranch, ubeskyttet ref og ukjent
    hendelse går til GitHub). Send `runs-on: '"ubuntu-latest"'` for å tvinge GitHub-runner.

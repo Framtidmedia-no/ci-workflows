@@ -5,17 +5,31 @@
 set -uo pipefail
 RAD="$(cd "$(dirname "$0")/.." && pwd)"
 WF="$RAD/.github/workflows/supabase-test.yml"
+S_START="$RAD/.github/actions/supabase-start-portsikker/start.sh"
+S_STOPP="$RAD/.github/actions/supabase-stopp-portsikker/stopp.sh"
 A_START="$RAD/.github/actions/supabase-start-portsikker/action.yml"
 A_STOPP="$RAD/.github/actions/supabase-stopp-portsikker/action.yml"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 ok=0
 feil() { echo "FEILET: $*" >&2; exit 1; }
 bestatt() { echo "  ok: $1"; ok=$((ok+1)); }
-trekk() { # $1 = markør, $2 = fil. Fjerner innrykket til markørlinjen fra alle linjene i blokken.
-  awk -v m="$1" '$0 ~ ">>> " m {f=1; match($0, /^ */); ind=RLENGTH; next} $0 ~ "<<< " m {f=0} f {print substr($0, ind + 1)}' "$2" > "$TMP/$1.sh"
-  [ -s "$TMP/$1.sh" ] || feil "fant ikke $1-skriptet i $2"; }
-trekk start "$A_START"; trekk rydd "$A_STOPP"
-
+# Skriptene i actionene (kilden) uten de tre kommentarlinjene øverst.
+tail -n +4 "$S_START" > "$TMP/start.sh"; tail -n +4 "$S_STOPP" > "$TMP/rydd.sh"
+[ -s "$TMP/start.sh" ] && [ -s "$TMP/rydd.sh" ] || feil "fant ikke start.sh/stopp.sh"
+# Innlinet logikk i supabase-test.yml (kallerens SHA-pin dekker den): fjern innrykket til markørlinjen.
+inline() { awk -v m="$1" '$0 ~ ">>> " m {f=1; match($0, /^ */); ind=RLENGTH; next} $0 ~ "<<< " m {f=0} f {print substr($0, ind + 1)}' "$WF"; }
+inline start > "$TMP/inline-start.sh"; inline rydd > "$TMP/inline-rydd.sh"
+[ -s "$TMP/inline-start.sh" ] && [ -s "$TMP/inline-rydd.sh" ] || feil "fant ikke innlinet start/rydd i supabase-test.yml"
+cmp -s "$TMP/start.sh" "$TMP/inline-start.sh" || { diff "$TMP/start.sh" "$TMP/inline-start.sh" | head -10 >&2; feil "innlinet start i supabase-test.yml er ikke identisk med start.sh"; }
+cmp -s "$TMP/rydd.sh" "$TMP/inline-rydd.sh" || { diff "$TMP/rydd.sh" "$TMP/inline-rydd.sh" | head -10 >&2; feil "innlinet rydd i supabase-test.yml er ikke identisk med stopp.sh"; }
+bestatt "innlinet start/rydd i supabase-test.yml er identisk med start.sh/stopp.sh i actionene"
+grep -q 'bash "$GITHUB_ACTION_PATH/start.sh"' "$A_START" || feil "start-actionen kjører ikke start.sh via GITHUB_ACTION_PATH"
+grep -q 'bash "$GITHUB_ACTION_PATH/stopp.sh"' "$A_STOPP" || feil "stopp-actionen kjører ikke stopp.sh via GITHUB_ACTION_PATH"
+! grep -qE '^\s*(repository|ref):.*(guard-ref|main)' "$WF" || feil "supabase-test.yml henter kjørbar kode fra en foranderlig ref"
+! grep -q 'uses: ./.ci-workflows' "$WF" || feil "supabase-test.yml kjører kode utenfor kallerens pin"
+! grep -rqE 'ci-workflows/\.github/actions/[a-z-]+@(main|master)' "$RAD/.github" "$RAD/README.md" || feil "@main brukt for kjørbar kode"
+bestatt "actionene kjører skript via GITHUB_ACTION_PATH, ingen kjørbar kode hentes fra foranderlig ref"
+ok_start=1
 # --- 1. runs-on: samme vakt som velg-runner.yml (alt foran «&& 'ubuntu-latest' ||») og vars.CI_RUNS_ON-fallback
 vakt() { grep -E "^\s*runs-on: \\$\{\{ \(" "$1" | head -1 | sed -E "s/.* runs-on: \\$\{\{ \((.*)\) && 'ubuntu-latest' \|\|.*/\1/"; }
 v_velg="$(vakt "$RAD/.github/workflows/velg-runner.yml")"
@@ -25,12 +39,9 @@ v_pg="$(vakt "$WF")"
 grep -q "fromJSON(inputs.runs-on || vars.CI_RUNS_ON || '\"ubuntu-latest\"')" "$WF" || feil "runs-on mangler fallback-kjeden"
 bestatt "runs-on har hele FRA-2060-vakten og vars.CI_RUNS_ON-fallback"
 
-# --- 1b. supabase-test.yml bruker actionene i stedet for å duplisere logikken
-grep -q 'uses: ./.ci-workflows/.github/actions/supabase-start-portsikker' "$WF" || feil "supabase-test.yml bruker ikke start-actionen"
-grep -q 'uses: ./.ci-workflows/.github/actions/supabase-stopp-portsikker' "$WF" || feil "supabase-test.yml bruker ikke stopp-actionen"
-! grep -q 'supabase start' "$WF" || feil "supabase-test.yml dupliserer start-logikken"
+# --- 1b. supabase-test.yml har ikke egen duplisert logikk utover den innlinede kopien
 grep -A2 'Rydd opp Supabase-containere' "$WF" | grep -q 'if: ${{ always() }}' || feil "opprydding mangler if: always()"
-bestatt "supabase-test.yml bruker start- og stopp-actionen (ingen duplisert logikk), opprydding i always()"
+bestatt "opprydding kjører i always()"
 
 # --- falske kommandoer
 mkdir -p "$TMP/bin"
