@@ -1,0 +1,95 @@
+# Portsikker `supabase start` for delte, persistente self-hosted runnere (FRA-2339).
+#
+# Flere jobber deler Docker-daemonen på framtid-ci-2/-3. Standard `supabase start` binder faste porter (54321 ...) og gir
+# containere/nettverk/volumer navn etter project_id i config.toml, så to samtidige kjøringer kolliderer. Denne actionen:
+#   - gir hver kjøring et unikt project_id (<repo>-<run_id>-<attempt>-<pid>-<tilfeldig>),
+#   - velger tilfeldige ledige porter (20000-31999) og skriver dem inn i jobbens kopi av supabase/config.toml,
+#   - prøver på nytt (3 ganger, nye porter) ved portkollisjon,
+#   - eksporterer portene, URL-ene og lokale nøkler som outputs OG miljøvariabler (se README),
+#   - lar supabase-stopp-portsikker rydde (kjør den i `if: always()`).
+#
+# Krever: actions/checkout og supabase/setup-cli FØR denne, og supabase/config.toml (ikke config.jsonc).
+# Miljøvariabler satt på steget (f.eks. TURNSTILE_SECRET_KEY som config.toml leser med env()) arves av `supabase start`.
+# Én stack per jobb: SB_PROJECT_ID i GITHUB_ENV peker på siste startede stack.
+#
+#   - uses: Framtidmedia-no/ci-workflows/.github/actions/supabase-start-portsikker@<sha>
+#     id: supabase
+#   - run: pnpm test            # SUPABASE_URL, SUPABASE_ANON_KEY ... står i miljøet
+#   - if: ${{ always() }}
+#     uses: Framtidmedia-no/ci-workflows/.github/actions/supabase-stopp-portsikker@<sha>
+name: Supabase start (portsikker)
+description: Starter lokal Supabase med unikt project_id og tilfeldige ledige porter, og eksporterer porter, URL-er og nøkler.
+
+inputs:
+  working-directory:
+    description: Katalogen som inneholder supabase/ (monorepo-app)
+    required: false
+    default: '.'
+  ekskluder:
+    description: >-
+      Kommaseparert liste for `supabase start -x`. Standard utelater tjenester som ikke påvirker skjemaet. Behold mailpit ute av listen
+      (f.eks. `studio,imgproxy,vector,edge-runtime,logflare,supavisor,postgres-meta`) når e-posttester trenger innboksen.
+      Tom streng = start alt.
+    required: false
+    default: studio,imgproxy,vector,edge-runtime,logflare,supavisor,mailpit,postgres-meta
+  forsok:
+    description: Antall start-forsøk (nye porter for hvert) ved portkollisjon
+    required: false
+    default: '3'
+
+outputs:
+  project-id:
+    description: Unikt project_id for denne kjøringen (containere, nettverk og volumer har det i navnet)
+    value: ${{ steps.start.outputs.project-id }}
+  original-project-id:
+    description: project_id slik det sto i config.toml før det ble overstyrt (f.eks. for seed-skript som vil ha stack-navnet)
+    value: ${{ steps.start.outputs.original-project-id }}
+  api-port:
+    description: Porten til API-et (kong)
+    value: ${{ steps.start.outputs.api-port }}
+  db-port:
+    description: Porten til Postgres
+    value: ${{ steps.start.outputs.db-port }}
+  shadow-port:
+    description: Porten til shadow-databasen
+    value: ${{ steps.start.outputs.shadow-port }}
+  studio-port:
+    description: Porten til Studio (kjører bare hvis studio ikke er ekskludert)
+    value: ${{ steps.start.outputs.studio-port }}
+  inbucket-port:
+    description: Porten til e-postinnboksen (Mailpit/Inbucket web). Kjører bare hvis mailpit ikke er ekskludert.
+    value: ${{ steps.start.outputs.inbucket-port }}
+  pooler-port:
+    description: Porten til connection pooler (kjører bare hvis supavisor ikke er ekskludert og pooler er slått på)
+    value: ${{ steps.start.outputs.pooler-port }}
+  api-url:
+    description: http://127.0.0.1:<api-port>
+    value: ${{ steps.start.outputs.api-url }}
+  db-url:
+    description: postgresql://postgres:postgres@127.0.0.1:<db-port>/postgres
+    value: ${{ steps.start.outputs.db-url }}
+  studio-url:
+    description: http://127.0.0.1:<studio-port>
+    value: ${{ steps.start.outputs.studio-url }}
+  inbucket-url:
+    description: http://127.0.0.1:<inbucket-port>
+    value: ${{ steps.start.outputs.inbucket-url }}
+  anon-key:
+    description: Lokal anon-/publishable-nøkkel fra `supabase status` (offentlig utviklingsnøkkel)
+    value: ${{ steps.start.outputs.anon-key }}
+  service-role-key:
+    description: Lokal service_role-/secret-nøkkel fra `supabase status` (utviklingsnøkkel for kun denne stacken)
+    value: ${{ steps.start.outputs.service-role-key }}
+
+runs:
+  using: composite
+  steps:
+    - name: Start lokal Supabase (portsikker)
+      id: start
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        SB_EKSKLUDER: ${{ inputs.ekskluder }}
+        SB_FORSOK: ${{ inputs.forsok }}
+      run: |
+        bash "$GITHUB_ACTION_PATH/start.sh"

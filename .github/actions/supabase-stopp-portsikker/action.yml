@@ -1,0 +1,19 @@
+# Rydder opp etter supabase-start-portsikker (FRA-2339). Composite actions har ikke post-steg, så kalleren kjører denne
+# i `if: always()`, også når start eller testene feilet:
+#
+#   - if: ${{ always() }}
+#     uses: Framtidmedia-no/ci-workflows/.github/actions/supabase-stopp-portsikker@<sha>
+#
+# Stopper bare DENNE kjøringens stack (SB_PROJECT_ID fra start-actionen), fjerner containere, nettverk og volumer med
+# label com.supabase.cli.project=<id> (aldri `docker prune` på den delte daemonen) og gjenoppretter supabase/config.toml.
+# Ingen start å rydde etter (SB_PROJECT_ID tom) er greit og gjør ingenting.
+name: Supabase stopp (portsikker)
+description: Stopper og fjerner containere, nettverk og volumer fra supabase-start-portsikker, og gjenoppretter config.toml.
+
+runs:
+  using: composite
+  steps:
+    - name: Rydd opp Supabase-containere
+      shell: bash
+      run: |
+        bash "$GITHUB_ACTION_PATH/stopp.sh"

@@ -130,19 +130,32 @@ jobs:
       - uses: supabase/setup-cli@45a513f8c64c0bc8e0e3dfe572b5c95be85f6359
         with:
           version: ${{ inputs.supabase-version }}
+      # Start og opprydding er innlinet her (FRA-2339), slik at kallerens SHA-pin av workflowen dekker koden som kjøres. Samme logikk
+      # ligger som start.sh/stopp.sh i composite-actionene for repoenes egne jobber; tests/supabase-porter.test.sh sjekker at de er identiske.
       - name: Start lokal Supabase (portsikker)
+        env:
+          SB_EKSKLUDER: studio,imgproxy,vector,edge-runtime,logflare,supavisor,mailpit,postgres-meta
+          SB_FORSOK: '3'
         run: |
           # >>> start
           set -euo pipefail
           cfg=supabase/config.toml
-          [ -f "$cfg" ] || { echo "::error::$cfg finnes ikke (jobben støtter config.toml)"; exit 1; }
+          [ -f "$cfg" ] || { echo "::error::$cfg finnes ikke (actionen støtter config.toml)"; exit 1; }
+          forsok_maks="${SB_FORSOK:-3}"
+          case "$forsok_maks" in ''|*[!0-9]*) echo "::error::forsok må være et positivt heltall"; exit 1 ;; esac
+          [ "$forsok_maks" -ge 1 ] || { echo "::error::forsok må være minst 1"; exit 1; }
           # Unikt prosjekt-id: containere, nettverk og volumer får id-en i navnet, så to kjøringer deler aldri noe.
           repo="${GITHUB_REPOSITORY##*/}"
           id="$(printf '%s' "$repo" | tr -c 'a-zA-Z0-9_.-' '-' | cut -c1-40)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$$-$(printf '%04x' $RANDOM)"
           orig="${RUNNER_TEMP:-/tmp}/config.orig.${GITHUB_RUN_ID}.$$.toml"
           cp "$cfg" "$orig"
+          original_id="$(sed -n 's/^[[:space:]]*project_id[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$orig" | head -1)"
           # Settes FØR start, så opprydding finner prosjektet også når start feiler halvveis.
           { echo "SB_PROJECT_ID=$id"; echo "SB_CONFIG_ORIG=$orig"; echo "SB_CONFIG=$PWD/$cfg"; } >> "$GITHUB_ENV"
+          # Seksjonen for e-postinnboksen heter [inbucket] i CLI 2.x og [local_smtp] fra 3.x (3.x avviser [inbucket]).
+          major="$(supabase --version 2>/dev/null | grep -oE '^[0-9]+' | head -1 || true)"
+          mailsek=local_smtp
+          { [ -z "$major" ] || [ "$major" -ge 3 ]; } || mailsek=inbucket
           bruk=" "
           ledig() {
             # Tilfeldig port under Linux sitt ephemeral-område (32768+), ikke allerede lyttet på og ikke tildelt i denne kjøringen.
@@ -158,7 +171,7 @@ jobs:
             ledig; api=$P; ledig; db=$P; ledig; shadow=$P; ledig; pooler=$P; ledig; studio=$P
             ledig; smtp=$P; ledig; smtp2=$P; ledig; pop3=$P; ledig; analytics=$P; ledig; insp=$P
             awk -v pid="$id" -v api="$api" -v db="$db" -v shadow="$shadow" -v pooler="$pooler" -v studio="$studio" \
-                -v smtp="$smtp" -v smtp2="$smtp2" -v pop3="$pop3" -v analytics="$analytics" -v insp="$insp" '
+                -v smtp="$smtp" -v smtp2="$smtp2" -v pop3="$pop3" -v analytics="$analytics" -v insp="$insp" -v mailsek="$mailsek" '
               BEGIN {
                 print "project_id = \"" pid "\""
                 n["api"] = "port"; v["api", "port"] = api
@@ -194,23 +207,83 @@ jobs:
                 print
               }
               END {
-                # api og db må ha egne porter selv om config.toml ikke nevner dem (standardporten kolliderer).
+                # Hver tjeneste må ha egne porter selv om config.toml ikke nevner den (standardporten kolliderer på delt daemon).
                 if (!("api" in seen)) { print ""; print "[api]"; print "port = " api }
                 if (!("db" in seen)) { print ""; print "[db]"; print "port = " db; print "shadow_port = " shadow }
+                if (!("db.pooler" in seen)) { print ""; print "[db.pooler]"; print "port = " pooler }
+                if (!("studio" in seen)) { print ""; print "[studio]"; print "port = " studio }
+                if (!("analytics" in seen)) { print ""; print "[analytics]"; print "port = " analytics }
+                if (!("edge_runtime" in seen)) { print ""; print "[edge_runtime]"; print "inspector_port = " insp }
+                if (!("local_smtp" in seen) && !("mailpit" in seen) && !("inbucket" in seen)) {
+                  print ""; print "[" mailsek "]"; print "port = " smtp
+                  if (mailsek == "inbucket") { print "smtp_port = " smtp2; print "pop3_port = " pop3 }
+                }
               }' "$orig" > "$cfg"
           }
-          # Utelater tjenester som ikke påvirker skjemaet. auth, storage, realtime, postgrest og kong beholdes:
+          # Standard utelater tjenester som ikke påvirker skjemaet. auth, storage, realtime, postgrest og kong beholdes:
           # migrasjonene kan referere til auth.users, storage.objects og realtime-publikasjonen.
-          ekskluder=studio,imgproxy,vector,edge-runtime,logflare,supavisor,mailpit,postgres-meta
-          for forsok in 1 2 3; do
+          ekskluder="${SB_EKSKLUDER-}"
+          startet=0
+          for forsok in $(seq 1 "$forsok_maks"); do
             skriv_config
             echo "Forsøk $forsok: prosjekt $id, api-port $api, db-port $db"
-            if supabase start -x "$ekskluder"; then exit 0; fi
+            if [ -n "$ekskluder" ]; then
+              if supabase start -x "$ekskluder"; then startet=1; break; fi
+            else
+              if supabase start; then startet=1; break; fi
+            fi
             # Mest sannsynlig portkollisjon i vinduet mellom sjekk og binding. Rydd egne rester og prøv med nye porter.
             supabase stop --no-backup --project-id "$id" || true
           done
-          echo "::error::supabase start feilet etter 3 forsøk"
-          exit 1
+          if [ "$startet" != 1 ]; then
+            echo "::error::supabase start feilet etter $forsok_maks forsøk"
+            exit 1
+          fi
+          # Nøkler fra `supabase status` (nye CLI-er kaller dem PUBLISHABLE_KEY/SECRET_KEY, eldre ANON_KEY/SERVICE_ROLE_KEY).
+          status="$(supabase status -o env 2>/dev/null || true)"
+          hent() { printf '%s\n' "$status" | grep -m1 "^$1=" | cut -d= -f2- | tr -d '"' || true; }
+          anon="$(hent ANON_KEY)"; [ -n "$anon" ] || anon="$(hent PUBLISHABLE_KEY)"
+          service="$(hent SERVICE_ROLE_KEY)"; [ -n "$service" ] || service="$(hent SECRET_KEY)"
+          if [ -z "$anon" ] || [ -z "$service" ]; then
+            echo "::error::supabase status ga ikke anon- og service_role-nøkkel"
+            exit 1
+          fi
+          [ -z "$service" ] || echo "::add-mask::$service"
+          api_url="http://127.0.0.1:$api"
+          db_url="postgresql://postgres:postgres@127.0.0.1:$db/postgres"
+          studio_url="http://127.0.0.1:$studio"
+          inbucket_url="http://127.0.0.1:$smtp"
+          {
+            echo "project-id=$id"
+            echo "original-project-id=$original_id"
+            echo "api-port=$api"
+            echo "db-port=$db"
+            echo "shadow-port=$shadow"
+            echo "studio-port=$studio"
+            echo "inbucket-port=$smtp"
+            echo "pooler-port=$pooler"
+            echo "api-url=$api_url"
+            echo "db-url=$db_url"
+            echo "studio-url=$studio_url"
+            echo "inbucket-url=$inbucket_url"
+            echo "anon-key=$anon"
+            echo "service-role-key=$service"
+          } >> "$GITHUB_OUTPUT"
+          # Samme verdier som miljøvariabler, for E2E-apper som antar faste porter (54321/54322 ...) og leser dem fra miljøet.
+          {
+            echo "SUPABASE_URL=$api_url"
+            echo "SUPABASE_ANON_KEY=$anon"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$service"
+            echo "SUPABASE_DB_URL=$db_url"
+            echo "SUPABASE_API_PORT=$api"
+            echo "SUPABASE_DB_PORT=$db"
+            echo "SUPABASE_STUDIO_PORT=$studio"
+            echo "SUPABASE_INBUCKET_PORT=$smtp"
+            echo "SUPABASE_STUDIO_URL=$studio_url"
+            echo "SUPABASE_INBUCKET_URL=$inbucket_url"
+            echo "SUPABASE_ORIGINAL_PROJECT_ID=$original_id"
+          } >> "$GITHUB_ENV"
+          echo "Supabase kjører: prosjekt $id, api $api_url, db-port $db"
           # <<< start
       - name: Skjema-lint (feil stopper)
         run: supabase db lint --local --fail-on error

@@ -1,16 +1,35 @@
 #!/usr/bin/env bash
-# Selvtest for portsikkerheten i supabase-test.yml (FRA-2339): trekker «start»- og «rydd»-skriptene ut av workflowen og kjører
-# dem mot falske supabase/docker-kommandoer. Ingen Docker eller nettverk trengs. Sjekker også at runs-on bruker hele FRA-2060-vakten.
+# Selvtest for portsikkerheten (FRA-2339): trekker «start»-skriptet ut av actionen supabase-start-portsikker og «rydd»-skriptet ut av
+# supabase-stopp-portsikker, og kjører dem mot falske supabase/docker-kommandoer. Ingen Docker eller nettverk trengs.
+# Sjekker også outputs og miljøvariabler, at supabase-test.yml bruker actionene, og at runs-on bruker hele FRA-2060-vakten.
 set -uo pipefail
 RAD="$(cd "$(dirname "$0")/.." && pwd)"
 WF="$RAD/.github/workflows/supabase-test.yml"
+S_START="$RAD/.github/actions/supabase-start-portsikker/start.sh"
+S_STOPP="$RAD/.github/actions/supabase-stopp-portsikker/stopp.sh"
+A_START="$RAD/.github/actions/supabase-start-portsikker/action.yml"
+A_STOPP="$RAD/.github/actions/supabase-stopp-portsikker/action.yml"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 ok=0
 feil() { echo "FEILET: $*" >&2; exit 1; }
 bestatt() { echo "  ok: $1"; ok=$((ok+1)); }
-trekk() { awk -v m="$1" '$0 ~ ">>> " m {f=1;next} $0 ~ "<<< " m {f=0} f' "$WF" | sed 's/^          //' > "$TMP/$1.sh"; [ -s "$TMP/$1.sh" ] || feil "fant ikke $1-skriptet"; }
-trekk start; trekk rydd
-
+# Skriptene i actionene (kilden) uten de tre kommentarlinjene øverst.
+tail -n +4 "$S_START" > "$TMP/start.sh"; tail -n +4 "$S_STOPP" > "$TMP/rydd.sh"
+[ -s "$TMP/start.sh" ] && [ -s "$TMP/rydd.sh" ] || feil "fant ikke start.sh/stopp.sh"
+# Innlinet logikk i supabase-test.yml (kallerens SHA-pin dekker den): fjern innrykket til markørlinjen.
+inline() { awk -v m="$1" '$0 ~ ">>> " m {f=1; match($0, /^ */); ind=RLENGTH; next} $0 ~ "<<< " m {f=0} f {print substr($0, ind + 1)}' "$WF"; }
+inline start > "$TMP/inline-start.sh"; inline rydd > "$TMP/inline-rydd.sh"
+[ -s "$TMP/inline-start.sh" ] && [ -s "$TMP/inline-rydd.sh" ] || feil "fant ikke innlinet start/rydd i supabase-test.yml"
+cmp -s "$TMP/start.sh" "$TMP/inline-start.sh" || { diff "$TMP/start.sh" "$TMP/inline-start.sh" | head -10 >&2; feil "innlinet start i supabase-test.yml er ikke identisk med start.sh"; }
+cmp -s "$TMP/rydd.sh" "$TMP/inline-rydd.sh" || { diff "$TMP/rydd.sh" "$TMP/inline-rydd.sh" | head -10 >&2; feil "innlinet rydd i supabase-test.yml er ikke identisk med stopp.sh"; }
+bestatt "innlinet start/rydd i supabase-test.yml er identisk med start.sh/stopp.sh i actionene"
+grep -q 'bash "$GITHUB_ACTION_PATH/start.sh"' "$A_START" || feil "start-actionen kjører ikke start.sh via GITHUB_ACTION_PATH"
+grep -q 'bash "$GITHUB_ACTION_PATH/stopp.sh"' "$A_STOPP" || feil "stopp-actionen kjører ikke stopp.sh via GITHUB_ACTION_PATH"
+! grep -qE '^\s*(repository|ref):.*(guard-ref|main)' "$WF" || feil "supabase-test.yml henter kjørbar kode fra en foranderlig ref"
+! grep -q 'uses: ./.ci-workflows' "$WF" || feil "supabase-test.yml kjører kode utenfor kallerens pin"
+! grep -rqE 'ci-workflows/\.github/actions/[a-z-]+@(main|master)' "$RAD/.github" "$RAD/README.md" || feil "@main brukt for kjørbar kode"
+bestatt "actionene kjører skript via GITHUB_ACTION_PATH, ingen kjørbar kode hentes fra foranderlig ref"
+ok_start=1
 # --- 1. runs-on: samme vakt som velg-runner.yml (alt foran «&& 'ubuntu-latest' ||») og vars.CI_RUNS_ON-fallback
 vakt() { grep -E "^\s*runs-on: \\$\{\{ \(" "$1" | head -1 | sed -E "s/.* runs-on: \\$\{\{ \((.*)\) && 'ubuntu-latest' \|\|.*/\1/"; }
 v_velg="$(vakt "$RAD/.github/workflows/velg-runner.yml")"
@@ -20,11 +39,23 @@ v_pg="$(vakt "$WF")"
 grep -q "fromJSON(inputs.runs-on || vars.CI_RUNS_ON || '\"ubuntu-latest\"')" "$WF" || feil "runs-on mangler fallback-kjeden"
 bestatt "runs-on har hele FRA-2060-vakten og vars.CI_RUNS_ON-fallback"
 
+# --- 1b. supabase-test.yml har ikke egen duplisert logikk utover den innlinede kopien
+grep -A2 'Rydd opp Supabase-containere' "$WF" | grep -q 'if: ${{ always() }}' || feil "opprydding mangler if: always()"
+bestatt "opprydding kjører i always()"
+
 # --- falske kommandoer
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/supabase" <<'FAKE'
 #!/usr/bin/env bash
 echo "supabase $*" >> "$LOGG"
+if [ "$1" = --version ]; then echo "${FAKE_VERSJON:-3.4.0}"; exit 0; fi
+if [ "$1" = status ]; then
+  [ -z "${UTEN_NOKLER:-}" ] || exit 0
+  echo 'API_URL="http://127.0.0.1:54321"'
+  echo 'ANON_KEY="anon.test.nokkel"'
+  echo 'SERVICE_ROLE_KEY="service.test.nokkel"'
+  exit 0
+fi
 if [ "$1" = start ]; then
   n=$(cat "$TMP_TELLER" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$TMP_TELLER"
   [ "$n" -gt "${FEIL_FOR_START:-0}" ] || exit 1
@@ -48,7 +79,9 @@ lag_prosjekt() { # $1 = navn, config fra stdin
 }
 kjor_start() { # $1 = prosjekt, $2 = antall feil før start lykkes
   : > "$TMP/logg"; rm -f "$TMP/teller"; : > "$TMP/gh_env"
-  ( cd "$TMP/$1" && PATH="$TMP/bin:$PATH" LOGG="$TMP/logg" TMP_TELLER="$TMP/teller" FEIL_FOR_START="${2:-0}" \
+  : > "$TMP/gh_utdata"
+  ( cd "$TMP/$1" && PATH="$TMP/bin:$PATH" LOGG="$TMP/logg" TMP_TELLER="$TMP/teller" FEIL_FOR_START="${2:-0}" GITHUB_OUTPUT="$TMP/gh_utdata" \
+    SB_EKSKLUDER="${EKSKLUDER-studio,imgproxy,vector,edge-runtime,logflare,supavisor,mailpit,postgres-meta}" SB_FORSOK="${FORSOK:-3}" \
     GITHUB_REPOSITORY="Framtidmedia-no/Norbruk" GITHUB_RUN_ID=123 GITHUB_RUN_ATTEMPT=2 GITHUB_ENV="$TMP/gh_env" RUNNER_TEMP="$TMP" \
     bash "$TMP/start.sh" ) > "$TMP/ut" 2>&1
 }
@@ -142,6 +175,76 @@ bestatt "start prøves på nytt (3 forsøk) og rydder mellom forsøkene"
 kjor_start c 9 && feil "start skulle feilet etter 3 forsøk"
 [ "$(grep -c '^supabase start' "$TMP/logg")" = 3 ] || feil "ikke akkurat 3 forsøk"
 bestatt "vedvarende feil gir feilet jobb etter 3 forsøk"
+
+# --- 6b. forsok-input styrer antall forsøk
+FORSOK=2 kjor_start c 9 && feil "start skulle feilet etter 2 forsøk"
+[ "$(grep -c '^supabase start' "$TMP/logg")" = 2 ] || feil "forsok=2 ga ikke akkurat 2 forsøk"
+FORSOK=abc kjor_start c && feil "ugyldig forsok skulle feilet"
+bestatt "forsok-input styrer antall forsøk, ugyldig verdi avvises"
+
+# --- 6c. ekskluder-input: egen liste (mailpit med) og tom liste (start alt)
+EKSKLUDER=studio,imgproxy,vector kjor_start c || feil "start med egen ekskluderliste feilet"
+grep -q '^supabase start -x studio,imgproxy,vector$' "$TMP/logg" || feil "egen ekskluderliste ble ikke brukt"
+EKSKLUDER= kjor_start c || feil "start uten ekskludering feilet"
+grep -q '^supabase start$' "$TMP/logg" || feil "tom ekskluderliste skulle gi «supabase start» uten -x"
+bestatt "ekskluder-input: egen liste og tom liste (start alt)"
+
+# --- 6d. outputs og miljøvariabler: porter, URL-er og nøkler
+lag_prosjekt e <<'T'
+project_id = "nor-gruppen"
+
+[api]
+port = 58421
+
+[db]
+port = 58422
+T
+kjor_start e || { cat "$TMP/ut" >&2; feil "start feilet for output-test"; }
+ut() { sed -n "s/^$1=//p" "$TMP/gh_utdata"; }
+env_() { sed -n "s/^$1=//p" "$TMP/gh_env"; }
+cfgport() { awk -v s="$1" -v k="$2" '/^\[/ {sec=$0; gsub(/[\[\]]/, "", sec)} sec == s && $1 == k {print $3}' "$TMP/e/supabase/config.toml"; }
+[ "$(ut api-port)" = "$(cfgport api port)" ] || feil "output api-port er ikke porten i config.toml"
+[ "$(ut db-port)" = "$(cfgport db port)" ] || feil "output db-port er ikke porten i config.toml"
+[ "$(ut shadow-port)" = "$(cfgport db shadow_port)" ] || feil "output shadow-port er ikke porten i config.toml"
+[ "$(ut studio-port)" = "$(cfgport studio port)" ] || feil "output studio-port er ikke porten i config.toml"
+[ -n "$(ut inbucket-port)" ] && [ -n "$(ut pooler-port)" ] || feil "inbucket-port/pooler-port mangler"
+[ "$(ut api-url)" = "http://127.0.0.1:$(ut api-port)" ] || feil "api-url stemmer ikke med porten"
+forventet_db="postgresql://postgres:$(printf 'postgres')@127.0.0.1:$(ut db-port)/postgres"
+[ "$(ut db-url)" = "$forventet_db" ] || feil "db-url stemmer ikke med porten"
+[ "$(ut studio-url)" = "http://127.0.0.1:$(ut studio-port)" ] || feil "studio-url stemmer ikke med porten"
+[ "$(ut inbucket-url)" = "http://127.0.0.1:$(ut inbucket-port)" ] || feil "inbucket-url stemmer ikke med porten"
+[ "$(ut anon-key)" = "anon.test.nokkel" ] && [ "$(ut service-role-key)" = "service.test.nokkel" ] || feil "nøklene fra supabase status mangler i outputs"
+[ "$(ut original-project-id)" = "nor-gruppen" ] || feil "original-project-id mangler (seed-skript trenger stack-navnet)"
+case "$(ut project-id)" in Norbruk-123-2-*) ;; *) feil "project-id-output er ikke det unike id-et" ;; esac
+[ "$(env_ SUPABASE_URL)" = "$(ut api-url)" ] || feil "SUPABASE_URL i miljøet avviker"
+[ "$(env_ SUPABASE_DB_URL)" = "$(ut db-url)" ] || feil "SUPABASE_DB_URL i miljøet avviker"
+[ "$(env_ SUPABASE_ANON_KEY)" = "anon.test.nokkel" ] || feil "SUPABASE_ANON_KEY i miljøet mangler"
+[ "$(env_ SUPABASE_SERVICE_ROLE_KEY)" = "service.test.nokkel" ] || feil "SUPABASE_SERVICE_ROLE_KEY i miljøet mangler"
+for k in API DB STUDIO INBUCKET; do
+  lc="$(printf '%s' "$k" | tr 'A-Z' 'a-z')-port"
+  [ "$(env_ SUPABASE_${k}_PORT)" = "$(ut "$lc")" ] || feil "SUPABASE_${k}_PORT i miljøet avviker fra output $lc"
+done
+grep -q '::add-mask::service.test.nokkel' "$TMP/ut" || feil "service_role-nøkkelen ble ikke maskert"
+bestatt "outputs og miljøvariabler: porter, URL-er, nøkler og opprinnelig project_id"
+
+# --- 6d2. manglende tjenesteseksjoner får egne porter (ellers kolliderer standardportene når tjenesten ikke er ekskludert)
+for sek in db.pooler studio analytics edge_runtime local_smtp; do
+  grep -q "^\[$sek\]" "$TMP/e/supabase/config.toml" || feil "seksjonen [$sek] ble ikke lagt til med egen port"
+done
+! grep -q '^\[inbucket\]' "$TMP/e/supabase/config.toml" || feil "CLI 3.x avviser [inbucket]"
+[ "$(porter "$TMP/e" | sort -u | wc -l | tr -d ' ')" = "$(porter "$TMP/e" | wc -l | tr -d ' ')" ] || feil "portene i config uten seksjoner er ikke unike"
+lag_prosjekt f <<'T'
+project_id = "gammel-cli"
+T
+FAKE_VERSJON=2.115.0 kjor_start f || feil "start feilet med CLI 2.x"
+grep -q '^\[inbucket\]' "$TMP/f/supabase/config.toml" && grep -q '^smtp_port = ' "$TMP/f/supabase/config.toml" || feil "CLI 2.x skulle få [inbucket] med smtp_port"
+! grep -q '^\[local_smtp\]' "$TMP/f/supabase/config.toml" || feil "CLI 2.x skulle ikke få [local_smtp]"
+bestatt "manglende seksjoner (pooler, studio, analytics, edge_runtime, e-post) får egne porter; [inbucket] for CLI 2.x, [local_smtp] for 3.x"
+
+# --- 6e. manglende nøkler fra supabase status gir tydelig feil
+UTEN_NOKLER=1 kjor_start c && feil "skulle feilet uten nøkler fra supabase status"
+grep -q 'anon- og service_role-nøkkel' "$TMP/ut" || feil "mangler tydelig feilmelding for manglende nøkler"
+bestatt "manglende nøkler fra supabase status gir tydelig feil"
 
 # --- 7. config.toml mangler: tydelig feil
 rm -rf "${TMP:?}/d"; mkdir -p "$TMP/d/supabase"
