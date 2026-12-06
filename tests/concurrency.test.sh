@@ -11,7 +11,7 @@ feil=0
 for n in $MED; do
   f="$WFD/$n.yml"
   grep -q '^  workflow_call:' "$f" || { echo "FEILET: $n er ikke workflow_call"; feil=1; continue; }
-  grep -q "^  group: cw-$n-\${{ github.repository }}-\${{ github.workflow }}-\${{ github.event.pull_request.number || github.ref }}\$" "$f" \
+  grep -q "^  group: cw-$n-\${{ github.repository }}-\${{ github.workflow }}-\${{ github.event.pull_request.number || github.ref }}" "$f" \
     || { echo "FEILET: $n mangler gruppen cw-$n-…"; feil=1; continue; }
   grep -q "^  cancel-in-progress: \${{ github.event_name == 'pull_request' }}\$" "$f" \
     || { echo "FEILET: $n avbryter ikke bare på pull_request"; feil=1; continue; }

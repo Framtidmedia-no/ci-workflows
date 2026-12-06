@@ -466,8 +466,8 @@ Regler som må følges:
   `cw-<fil>-${{ github.repository }}-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}` med
   `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`. Prefikset `cw-<fil>-` må være unikt, siden `github.workflow`
   i en kalt workflow er kallerens navn: lik gruppe i kaller og kalt gir selv-kansellering. Push til `dev`/`main` avbrytes aldri.
-  Kallere trenger ikke egen `concurrency` for disse, men den skader ikke (annen gruppe). Ikke kall samme workflow to ganger fra
-  én kallerfil: begge deler gruppe, og den ene avbrytes. `velg-runner`, deploy-, migrerings-, tidsstyrte og sentry-workflows
+  Kallere trenger ikke egen `concurrency` for disse, men den skader ikke (annen gruppe). `supabase-test` har i tillegg `working-directory` og input `concurrency-suffiks` i gruppen (monorepo: flere apper
+  går parallelt). Kaller du ellers samme workflow to ganger fra én kallerfil, deler de gruppe og den ene avbrytes. `velg-runner`, deploy-, migrerings-, tidsstyrte og sentry-workflows
   har bevisst ingen. Selvtest: `bash tests/concurrency.test.sh`.
 - **Egne jobber som bruker `velg-runner` direkte** skal ha fork-vakt og fallback, ellers blir et feilet valg en hoppet sjekk:
 
