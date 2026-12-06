@@ -42,6 +42,15 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tests/tree-gronn.test.sh
+  concurrency-vakt:
+    name: gjenbrukbare PR-workflows har eget concurrency-prefiks og avbryter bare på PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: bash tests/concurrency.test.sh
   runner-vakt:
     name: fork når aldri egne runnere, og feilet runner-valg gir ikke hoppet sjekk
     runs-on: ubuntu-latest

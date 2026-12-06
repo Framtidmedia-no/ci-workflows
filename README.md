@@ -460,6 +460,15 @@ Regler som må følges:
 - **Secret-skanning og sikkerhet kobles aldri til sparingen.** `sikkerhet.yml`, `krav-sikkerhet` og CodeQL har ingen hopp-input,
   ligger i egen workflow og kjører på hver PR og **alltid på push til `dev` og `main`**.
 - Ikke sett `concurrency` med avbrudd på workflows som deployer eller migrerer.
+- **Sentral concurrency (FRA-947).** De gjenbrukbare PR-workflowene (`lint-gate`, `ssrf-drift`, `supabase-test`, `csp-sjekk`,
+  `sikkerhet`, `tree-gronn`, `claude-review`, `codex-review`) har selv `concurrency` på toppnivå, så en ny push på samme PR
+  avbryter forrige kjøring uten at kallerne må gjøre noe. Gruppen er
+  `cw-<fil>-${{ github.repository }}-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}` med
+  `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`. Prefikset `cw-<fil>-` må være unikt, siden `github.workflow`
+  i en kalt workflow er kallerens navn: lik gruppe i kaller og kalt gir selv-kansellering. Push til `dev`/`main` avbrytes aldri.
+  Kallere trenger ikke egen `concurrency` for disse, men den skader ikke (annen gruppe). Ikke kall samme workflow to ganger fra
+  én kallerfil: begge deler gruppe, og den ene avbrytes. `velg-runner`, deploy-, migrerings-, tidsstyrte og sentry-workflows
+  har bevisst ingen. Selvtest: `bash tests/concurrency.test.sh`.
 - **Egne jobber som bruker `velg-runner` direkte** skal ha fork-vakt og fallback, ellers blir et feilet valg en hoppet sjekk:
 
 ```yaml
