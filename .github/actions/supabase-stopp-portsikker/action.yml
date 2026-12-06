@@ -1,0 +1,34 @@
+# Rydder opp etter supabase-start-portsikker (FRA-2339). Composite actions har ikke post-steg, så kalleren kjører denne
+# i `if: always()`, også når start eller testene feilet:
+#
+#   - if: ${{ always() }}
+#     uses: Framtidmedia-no/ci-workflows/.github/actions/supabase-stopp-portsikker@<sha>
+#
+# Stopper bare DENNE kjøringens stack (SB_PROJECT_ID fra start-actionen), fjerner containere, nettverk og volumer med
+# label com.supabase.cli.project=<id> (aldri `docker prune` på den delte daemonen) og gjenoppretter supabase/config.toml.
+# Ingen start å rydde etter (SB_PROJECT_ID tom) er greit og gjør ingenting.
+name: Supabase stopp (portsikker)
+description: Stopper og fjerner containere, nettverk og volumer fra supabase-start-portsikker, og gjenoppretter config.toml.
+
+runs:
+  using: composite
+  steps:
+    - name: Rydd opp Supabase-containere
+      shell: bash
+      run: |
+        # >>> rydd
+        set -uo pipefail
+        [ -n "${SB_PROJECT_ID:-}" ] || { echo "Ingen Supabase startet, ingenting å rydde"; exit 0; }
+        supabase stop --no-backup --project-id "$SB_PROJECT_ID" || true
+        # Sikkerhetsnett: bare ressurser merket med DENNE kjøringens prosjekt-id. Aldri docker prune på delt daemon.
+        merke="com.supabase.cli.project=$SB_PROJECT_ID"
+        ids="$(docker ps -aq --filter "label=$merke" || true)"
+        [ -z "$ids" ] || printf "%s\n" "$ids" | xargs docker rm -f -v || true
+        nett="$(docker network ls -q --filter "label=$merke" || true)"
+        [ -z "$nett" ] || printf "%s\n" "$nett" | xargs docker network rm || true
+        vol="$(docker volume ls -q --filter "label=$merke" || true)"
+        [ -z "$vol" ] || printf "%s\n" "$vol" | xargs docker volume rm -f || true
+        # Gjenopprett config.toml (arbeidskopien er ellers bare overskrevet i denne jobben).
+        if [ -n "${SB_CONFIG_ORIG:-}" ] && [ -f "$SB_CONFIG_ORIG" ]; then cp "$SB_CONFIG_ORIG" "$SB_CONFIG"; rm -f "$SB_CONFIG_ORIG"; fi
+        echo "Ryddet prosjekt $SB_PROJECT_ID"
+        # <<< rydd

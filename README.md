@@ -223,6 +223,8 @@ Kundedata-nivået i sikkerhetsstandarden, som påkrevd PR-sjekk i repoer med Sup
    `auth`, `storage`, `realtime`, `postgrest` og `kong` kjører fortsatt, fordi migrasjoner kan referere til `auth.users`,
    `storage.objects` og realtime-publikasjonen; resten (`studio`, `imgproxy`, `vector`, `edge-runtime`, `logflare`, `supavisor`,
    `mailpit`, `postgres-meta`) startes ikke. Jobben krever `supabase/config.toml` (ikke `config.jsonc`).
+   Start og opprydding er flyttet ut i actionene `supabase-start-portsikker` og `supabase-stopp-portsikker` (egen seksjon under),
+   som workflowen henter fra `guard-ref` (en reusable workflow kan ikke bruke `./` mot dette repoet).
    **Runner:** `runs-on`-inputen er tom som standard og betyr kallerens `vars.CI_RUNS_ON` (egne runnere), ellers `ubuntu-latest`,
    bak hele FRA-2060-vakten (samme uttrykk som `velg-runner.yml`: sentry/*, fork, bot, avhengighetsbranch, ubeskyttet ref og ukjent
    hendelse går til GitHub). Send `runs-on: '"ubuntu-latest"'` for å tvinge GitHub-runner.
@@ -246,6 +248,79 @@ Valgfrie inputs: `working-directory` (monorepo), `runs-on` (JSON), `supabase-ver
 `06-ingen-user-metadata-i-autorisasjon`): sjekkes bare der fila finnes i konsumenten, mangel er ikke en feil.
 Når testene i framtid-security endres: `node scripts/sync-sql.mjs --manifest > sql-guard.json` her (PR mot dette repoet), ellers
 feiler framtid-security sin CI. Selvtest: `bash tests/supabase-drift.test.sh`, `bash tests/supabase-porter.test.sh` og en egen workflow som kjører hele jobben mot en grønn fixture.
+
+## supabase-start-portsikker / supabase-stopp-portsikker — `supabase start` på delte runnere (FRA-2339)
+
+To composite actions for repoenes egne Supabase-jobber (database-/integrasjonstester, E2E) på de delte, persistente
+runnerne (framtid-ci-2/-3, én Docker-daemon). Standard `supabase start` binder faste porter (54321/54322 ...) og navngir containere,
+nettverk og volumer etter `project_id`, så to samtidige jobber kolliderer. Actionene er samme logikk som `supabase-test.yml` bruker
+(den kaller dem selv), så det finnes bare én kopi: unikt `project_id` (`<repo>-<run_id>-<attempt>-<pid>-<tilfeldig>`), tilfeldige
+ledige porter (20000-31999) for alle tjenester skrevet inn i jobbens kopi av `supabase/config.toml`, nye porter og nytt forsøk
+(standard 3) ved portkollisjon, og en egen stopp-action som bare fjerner denne kjøringens ressurser (label
+`com.supabase.cli.project=<id>`, aldri `docker prune`) og gjenoppretter `config.toml`.
+
+Krav i jobben: `actions/checkout` og `supabase/setup-cli` først, og `supabase/config.toml` (ikke `config.jsonc`). Composite actions har
+ikke post-steg, så stopp-actionen legges til av kalleren i `if: ${{ always() }}` (også når start eller testene feiler).
+Én stack per jobb. Miljøvariabler satt på start-steget (f.eks. `TURNSTILE_SECRET_KEY` som `config.toml` leser med `env()`) arves av `supabase start`.
+
+**Inputs (start):** `working-directory` (standard `.`), `ekskluder` (kommaseparert liste til `supabase start -x`; standard
+`studio,imgproxy,vector,edge-runtime,logflare,supavisor,mailpit,postgres-meta`, tom streng starter alt) og `forsok` (standard `3`).
+
+**Outputs** (`steps.<id>.outputs.<navn>`) og **miljøvariabler** (satt for resten av jobben):
+
+| Output | Miljøvariabel | Innhold |
+|---|---|---|
+| `api-url` | `SUPABASE_URL` | `http://127.0.0.1:<api-port>` |
+| `anon-key` | `SUPABASE_ANON_KEY` | lokal anon-/publishable-nøkkel fra `supabase status` |
+| `service-role-key` | `SUPABASE_SERVICE_ROLE_KEY` | lokal service_role-/secret-nøkkel (maskert i loggen) |
+| `db-url` | `SUPABASE_DB_URL` | Postgres-URL mot `<db-port>` |
+| `api-port` | `SUPABASE_API_PORT` | porten til API-et (kong) |
+| `db-port` | `SUPABASE_DB_PORT` | porten til Postgres |
+| `studio-port`, `studio-url` | `SUPABASE_STUDIO_PORT`, `SUPABASE_STUDIO_URL` | Studio (kjører bare når `studio` ikke er ekskludert) |
+| `inbucket-port`, `inbucket-url` | `SUPABASE_INBUCKET_PORT`, `SUPABASE_INBUCKET_URL` | e-postinnboksen (Mailpit; kjører bare når `mailpit` ikke er ekskludert) |
+| `shadow-port`, `pooler-port` | | shadow-databasen og connection pooler |
+| `project-id` | `SB_PROJECT_ID` | unikt prosjekt-id (brukes av stopp-actionen) |
+| `original-project-id` | `SUPABASE_ORIGINAL_PROJECT_ID` | `project_id` slik det sto i `config.toml` (f.eks. for seed-skript som vil ha stack-navnet) |
+
+Apper som antar faste porter (`http://127.0.0.1:54321`, `...:54322`) må i stedet lese portene fra disse variablene. Verktøy som leser
+`supabase status` (f.eks. `pnpm env:local` i Norbruk, `supabase test db`) fungerer uendret, fordi `config.toml` i arbeidskopien er skrevet om.
+
+**Bruk i en database-/integrasjonsjobb** (Norbruk `database`, Mobile-Drift `quality-gate`, Elavit):
+
+```yaml
+  runner:
+    uses: Framtidmedia-no/ci-workflows/.github/workflows/velg-runner.yml@<sha>
+    permissions: { actions: read, contents: read }
+  database:
+    needs: runner
+    if: ${{ !cancelled() }}
+    # Egne runnere først, GitHub-runner som fallback og ved fork (se «Egne jobber som bruker velg-runner direkte» under).
+    runs-on: ${{ (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON(needs.runner.outputs.etiketter || '"ubuntu-latest"') }}
+    steps:
+      - uses: actions/checkout@<sha>
+      - uses: supabase/setup-cli@<sha>
+        with: { version: <samme som lokalt> }
+      - id: supabase
+        uses: Framtidmedia-no/ci-workflows/.github/actions/supabase-start-portsikker@<sha>
+        env:
+          TURNSTILE_SECRET_KEY: <hvis config.toml leser den>
+        with:
+          ekskluder: studio,imgproxy,vector,logflare,edge-runtime   # behold mailpit hvis e-post testes
+      - run: pnpm env:local            # eller bruk SUPABASE_URL/SUPABASE_ANON_KEY direkte
+      - run: pnpm test:coverage
+      - if: ${{ always() }}
+        uses: Framtidmedia-no/ci-workflows/.github/actions/supabase-stopp-portsikker@<sha>
+```
+
+**E2E-jobb:** samme oppskrift, men appen og Playwright må peke på de dynamiske portene. Start appen etter at stacken er oppe, send
+`SUPABASE_URL`/nøklene (allerede i miljøet) videre til appen (`NEXT_PUBLIC_SUPABASE_URL: ${{ steps.supabase.outputs.api-url }}`),
+og bytt faste `127.0.0.1:54321`/`:54324` i `playwright.config`, workflowen og testene med `SUPABASE_URL` og `SUPABASE_INBUCKET_URL`
+(husk å ikke ekskludere `mailpit` når testene leser e-post). Seed-skript som slår opp stacken på `project_id` bruker
+`SUPABASE_ORIGINAL_PROJECT_ID` (eller `steps.<id>.outputs.original-project-id`). Bygg-steg som bakes inn med
+`NEXT_PUBLIC_SUPABASE_URL` må kjøre etter start-steget.
+
+Selvtest: `bash tests/supabase-porter.test.sh` (falske `supabase`/`docker`, ingen Docker trengs) og jobben `action-fixture` i
+`selvtest-supabase.yml` (ekte stack, sjekker outputs, miljøvariabler og at opprydding ikke etterlater containere).
 
 ## supabase-live-drift.yml — drift-sjekk mot live stg/prd (FRA-1765)
 

@@ -4,6 +4,8 @@ on:
     paths:
       - '.github/workflows/supabase-test.yml'
       - '.github/workflows/selvtest-supabase.yml'
+      - '.github/actions/supabase-start-portsikker/**'
+      - '.github/actions/supabase-stopp-portsikker/**'
       - 'sql-guard.json'
       - 'tests/supabase-drift.test.sh'
       - 'tests/supabase-porter.test.sh'
@@ -12,6 +14,8 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/supabase-test.yml'
+      - '.github/actions/supabase-start-portsikker/**'
+      - '.github/actions/supabase-stopp-portsikker/**'
       - 'sql-guard.json'
       - 'tests/fixtures/**'
 # FRA-2060: ny push avbryter forrige kjøring på samme PR. Push til main avbrytes aldri.
@@ -48,3 +52,55 @@ jobs:
       guard-ref: ${{ github.event.pull_request.head.sha || github.sha }}
     permissions:
       contents: read
+  # FRA-2339: start-/stopp-actionene brukt direkte i en jobb (slik repoenes egne E2E- og databasejobber gjør), ikke via supabase-test.yml.
+  # Sjekker at outputs og miljøvariabler peker på den kjørende stacken, og at opprydding fjerner alt.
+  action-fixture:
+    name: start-/stopp-actionene: outputs og miljøvariabler mot grønn fixture
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # supabase/setup-cli v3.0.1, pinnet til commit-SHA
+      - uses: supabase/setup-cli@45a513f8c64c0bc8e0e3dfe572b5c95be85f6359
+        with:
+          version: 2.115.0
+      - id: supabase
+        uses: ./.github/actions/supabase-start-portsikker
+        with:
+          working-directory: tests/fixtures/gronn
+      - name: Outputs og miljøvariabler stemmer med den kjørende stacken
+        env:
+          UT_API_URL: ${{ steps.supabase.outputs.api-url }}
+          UT_API_PORT: ${{ steps.supabase.outputs.api-port }}
+          UT_DB_URL: ${{ steps.supabase.outputs.db-url }}
+          UT_DB_PORT: ${{ steps.supabase.outputs.db-port }}
+          UT_ANON: ${{ steps.supabase.outputs.anon-key }}
+          UT_ID: ${{ steps.supabase.outputs.project-id }}
+          UT_ORIGINAL: ${{ steps.supabase.outputs.original-project-id }}
+        run: |
+          set -euo pipefail
+          [ "$SUPABASE_URL" = "$UT_API_URL" ] && [ "$SUPABASE_DB_URL" = "$UT_DB_URL" ] || { echo "::error::miljøvariabler og outputs er ikke like"; exit 1; }
+          [ "$SUPABASE_API_PORT" = "$UT_API_PORT" ] && [ "$SUPABASE_DB_PORT" = "$UT_DB_PORT" ] || { echo "::error::portene er ikke like"; exit 1; }
+          [ "$UT_API_PORT" != 54321 ] && [ "$UT_DB_PORT" != 54322 ] || { echo "::error::faste standardporter ble brukt"; exit 1; }
+          [ "$UT_ORIGINAL" = fixture-gronn ] && [ "$UT_ID" != fixture-gronn ] || { echo "::error::project_id ble ikke gjort unikt"; exit 1; }
+          [ -n "$SUPABASE_ANON_KEY" ] && [ -n "$SUPABASE_SERVICE_ROLE_KEY" ] || { echo "::error::nøklene mangler"; exit 1; }
+          # API-et svarer på den eksporterte URL-en med den eksporterte nøkkelen (kong -> postgrest).
+          kode="$(curl -s -o /dev/null -w '%{http_code}' -H "apikey: $SUPABASE_ANON_KEY" "$SUPABASE_URL/rest/v1/")"
+          [ "$kode" = 200 ] || { echo "::error::API-et svarte $kode på $SUPABASE_URL"; exit 1; }
+          echo "OK: api $SUPABASE_URL (HTTP $kode), db-port $SUPABASE_DB_PORT, prosjekt $UT_ID"
+      - run: supabase test db
+        working-directory: tests/fixtures/gronn
+      - name: Rydd opp
+        if: ${{ always() }}
+        uses: ./.github/actions/supabase-stopp-portsikker
+      - name: Ingen rester etter opprydding
+        if: ${{ always() }}
+        env:
+          UT_ID: ${{ steps.supabase.outputs.project-id }}
+        run: |
+          [ -n "$UT_ID" ] || exit 0
+          rester="$(docker ps -aq --filter "label=com.supabase.cli.project=$UT_ID" | wc -l | tr -d ' ')"
+          [ "$rester" = 0 ] || { echo "::error::$rester containere igjen etter opprydding"; exit 1; }
+          echo "OK: ingen containere igjen for $UT_ID"

@@ -41,7 +41,7 @@ on:
         type: string
         default: '2.115.0'
       guard-ref:
-        description: Ref i ci-workflows som sql-guard.json hentes fra (selvtesten bruker PR-ens commit)
+        description: Ref i ci-workflows som sql-guard.json og start-/stopp-actionene hentes fra (selvtesten bruker PR-ens commit)
         type: string
         default: main
       hopp-over:
@@ -130,108 +130,24 @@ jobs:
       - uses: supabase/setup-cli@45a513f8c64c0bc8e0e3dfe572b5c95be85f6359
         with:
           version: ${{ inputs.supabase-version }}
+      # Start og opprydding ligger i composite-actionene supabase-start-portsikker / supabase-stopp-portsikker (FRA-2339),
+      # som alle repoers egne Supabase-jobber kan bruke. En reusable workflow kan ikke bruke `./` mot ci-workflows (det peker på
+      # kallerens repo), så actionene hentes fra guard-ref (selvtesten bruker PR-ens commit, ellers main) og brukes derfra.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Framtidmedia-no/ci-workflows
+          ref: ${{ inputs.guard-ref }}
+          path: .ci-workflows
+          sparse-checkout: .github/actions
+          persist-credentials: false
       - name: Start lokal Supabase (portsikker)
-        run: |
-          # >>> start
-          set -euo pipefail
-          cfg=supabase/config.toml
-          [ -f "$cfg" ] || { echo "::error::$cfg finnes ikke (jobben støtter config.toml)"; exit 1; }
-          # Unikt prosjekt-id: containere, nettverk og volumer får id-en i navnet, så to kjøringer deler aldri noe.
-          repo="${GITHUB_REPOSITORY##*/}"
-          id="$(printf '%s' "$repo" | tr -c 'a-zA-Z0-9_.-' '-' | cut -c1-40)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$$-$(printf '%04x' $RANDOM)"
-          orig="${RUNNER_TEMP:-/tmp}/config.orig.${GITHUB_RUN_ID}.$$.toml"
-          cp "$cfg" "$orig"
-          # Settes FØR start, så opprydding finner prosjektet også når start feiler halvveis.
-          { echo "SB_PROJECT_ID=$id"; echo "SB_CONFIG_ORIG=$orig"; echo "SB_CONFIG=$PWD/$cfg"; } >> "$GITHUB_ENV"
-          bruk=" "
-          ledig() {
-            # Tilfeldig port under Linux sitt ephemeral-område (32768+), ikke allerede lyttet på og ikke tildelt i denne kjøringen.
-            local p
-            while :; do
-              p=$((20000 + (RANDOM * 32768 + RANDOM) % 12000))
-              case "$bruk" in *" $p "*) continue ;; esac
-              if (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; then continue; fi
-              bruk="$bruk$p "; P=$p; return
-            done
-          }
-          skriv_config() {
-            ledig; api=$P; ledig; db=$P; ledig; shadow=$P; ledig; pooler=$P; ledig; studio=$P
-            ledig; smtp=$P; ledig; smtp2=$P; ledig; pop3=$P; ledig; analytics=$P; ledig; insp=$P
-            awk -v pid="$id" -v api="$api" -v db="$db" -v shadow="$shadow" -v pooler="$pooler" -v studio="$studio" \
-                -v smtp="$smtp" -v smtp2="$smtp2" -v pop3="$pop3" -v analytics="$analytics" -v insp="$insp" '
-              BEGIN {
-                print "project_id = \"" pid "\""
-                n["api"] = "port"; v["api", "port"] = api
-                n["db"] = "port shadow_port"; v["db", "port"] = db; v["db", "shadow_port"] = shadow
-                n["db.pooler"] = "port"; v["db.pooler", "port"] = pooler
-                n["studio"] = "port"; v["studio", "port"] = studio
-                n["analytics"] = "port"; v["analytics", "port"] = analytics
-                n["edge_runtime"] = "inspector_port"; v["edge_runtime", "inspector_port"] = insp
-                # Bare nøkler CLI-en kjenner i hver tabell (ukjente nøkler gir parsefeil): local_smtp/mailpit har port,
-                # eldre inbucket har også smtp_port og pop3_port.
-                n["local_smtp"] = "port"; v["local_smtp", "port"] = smtp
-                n["mailpit"] = "port"; v["mailpit", "port"] = smtp
-                n["inbucket"] = "port smtp_port pop3_port"; v["inbucket", "port"] = smtp; v["inbucket", "smtp_port"] = smtp2; v["inbucket", "pop3_port"] = pop3
-                sec = ""
-              }
-              /^[[:space:]]*project_id[[:space:]]*=/ && sec == "" { next }
-              /^[[:space:]]*\[/ {
-                print
-                s = $0; sub(/^[[:space:]]*\[/, "", s); sub(/\][[:space:]]*(#.*)?$/, "", s)
-                sec = s
-                if (sec in n) {
-                  seen[sec] = 1
-                  m = split(n[sec], ks, " ")
-                  for (j = 1; j <= m; j++) print ks[j] " = " v[sec, ks[j]]
-                }
-                next
-              }
-              {
-                if (sec in n) {
-                  m = split(n[sec], ks, " ")
-                  for (j = 1; j <= m; j++) if ($0 ~ ("^[[:space:]]*" ks[j] "[[:space:]]*=")) next
-                }
-                print
-              }
-              END {
-                # api og db må ha egne porter selv om config.toml ikke nevner dem (standardporten kolliderer).
-                if (!("api" in seen)) { print ""; print "[api]"; print "port = " api }
-                if (!("db" in seen)) { print ""; print "[db]"; print "port = " db; print "shadow_port = " shadow }
-              }' "$orig" > "$cfg"
-          }
-          # Utelater tjenester som ikke påvirker skjemaet. auth, storage, realtime, postgrest og kong beholdes:
-          # migrasjonene kan referere til auth.users, storage.objects og realtime-publikasjonen.
-          ekskluder=studio,imgproxy,vector,edge-runtime,logflare,supavisor,mailpit,postgres-meta
-          for forsok in 1 2 3; do
-            skriv_config
-            echo "Forsøk $forsok: prosjekt $id, api-port $api, db-port $db"
-            if supabase start -x "$ekskluder"; then exit 0; fi
-            # Mest sannsynlig portkollisjon i vinduet mellom sjekk og binding. Rydd egne rester og prøv med nye porter.
-            supabase stop --no-backup --project-id "$id" || true
-          done
-          echo "::error::supabase start feilet etter 3 forsøk"
-          exit 1
-          # <<< start
+        uses: ./.ci-workflows/.github/actions/supabase-start-portsikker
+        with:
+          working-directory: ${{ inputs.working-directory }}
       - name: Skjema-lint (feil stopper)
         run: supabase db lint --local --fail-on error
       - name: pgTAP
         run: supabase test db
       - name: Rydd opp Supabase-containere
         if: ${{ always() }}
-        run: |
-          # >>> rydd
-          set -uo pipefail
-          [ -n "${SB_PROJECT_ID:-}" ] || { echo "Ingen Supabase startet, ingenting å rydde"; exit 0; }
-          supabase stop --no-backup --project-id "$SB_PROJECT_ID" || true
-          # Sikkerhetsnett: bare ressurser merket med DENNE kjøringens prosjekt-id. Aldri docker prune på delt daemon.
-          merke="com.supabase.cli.project=$SB_PROJECT_ID"
-          ids="$(docker ps -aq --filter "label=$merke" || true)"
-          [ -z "$ids" ] || printf "%s\n" "$ids" | xargs docker rm -f -v || true
-          nett="$(docker network ls -q --filter "label=$merke" || true)"
-          [ -z "$nett" ] || printf "%s\n" "$nett" | xargs docker network rm || true
-          vol="$(docker volume ls -q --filter "label=$merke" || true)"
-          [ -z "$vol" ] || printf "%s\n" "$vol" | xargs docker volume rm -f || true
-          # Gjenopprett config.toml (arbeidskopien er ellers bare overskrevet i denne jobben).
-          if [ -n "${SB_CONFIG_ORIG:-}" ] && [ -f "$SB_CONFIG_ORIG" ]; then cp "$SB_CONFIG_ORIG" "$SB_CONFIG"; rm -f "$SB_CONFIG_ORIG"; fi
-          echo "Ryddet prosjekt $SB_PROJECT_ID"
-          # <<< rydd
+        uses: ./.ci-workflows/.github/actions/supabase-stopp-portsikker
