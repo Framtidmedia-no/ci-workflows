@@ -6,6 +6,7 @@ on:
       - '.github/workflows/selvtest-supabase.yml'
       - 'sql-guard.json'
       - 'tests/supabase-drift.test.sh'
+      - 'tests/supabase-porter.test.sh'
       - 'tests/fixtures/**'
   push:
     branches: [main]
@@ -29,8 +30,18 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tests/supabase-drift.test.sh
+      - run: bash tests/supabase-porter.test.sh
   gronn-fixture:
     name: hele workflowen mot grønn fixture
+    uses: ./.github/workflows/supabase-test.yml
+    with:
+      working-directory: tests/fixtures/gronn
+      guard-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+    permissions:
+      contents: read
+  # FRA-2339: to samtidige kjøringer av hele workflowen. Skal aldri kollidere på porter, containere eller nettverk.
+  gronn-fixture-parallell:
+    name: samtidig kjøring mot grønn fixture (ingen portkollisjon)
     uses: ./.github/workflows/supabase-test.yml
     with:
       working-directory: tests/fixtures/gronn

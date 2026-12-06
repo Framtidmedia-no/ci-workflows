@@ -216,7 +216,17 @@ Kundedata-nivået i sikkerhetsstandarden, som påkrevd PR-sjekk i repoer med Sup
    ([framtid-security](https://github.com/Framtidmedia-no/framtid-security), `sql/tests`) via `sql-guard.json`
    (sha256 per test, bumpes sammen med testene). Feiler hvis en test mangler, er håndredigert eller utdatert.
 2. **pgtap:** `supabase start`, `supabase db lint --local --fail-on error` og `supabase test db`. Migrasjonene kjøres fra
-   scratch, så jobben fanger også migrasjoner som ikke lar seg kjøre.
+   scratch, så jobben fanger også migrasjoner som ikke lar seg kjøre. **Portsikker (FRA-2339):** unikt prosjekt-id per kjøring
+   (`<repo>-<run_id>-<attempt>-<pid>-<tilfeldig>`), tilfeldige ledige porter (20000-31999) skrevet inn i `supabase/config.toml`
+   i jobbens arbeidskopi, tre forsøk med nye porter ved kollisjon, og opprydding i `if: always()` av egne containere, nettverk og
+   volumer (etter label `com.supabase.cli.project=<id>`, aldri `docker prune`). Derfor kan jobben kjøre på de delte egne runnerne.
+   `auth`, `storage`, `realtime`, `postgrest` og `kong` kjører fortsatt, fordi migrasjoner kan referere til `auth.users`,
+   `storage.objects` og realtime-publikasjonen; resten (`studio`, `imgproxy`, `vector`, `edge-runtime`, `logflare`, `supavisor`,
+   `mailpit`, `postgres-meta`) startes ikke. Jobben krever `supabase/config.toml` (ikke `config.jsonc`).
+   **Runner:** `runs-on`-inputen er tom som standard og betyr kallerens `vars.CI_RUNS_ON` (egne runnere), ellers `ubuntu-latest`,
+   bak hele FRA-2060-vakten (samme uttrykk som `velg-runner.yml`: sentry/*, fork, bot, avhengighetsbranch, ubeskyttet ref og ukjent
+   hendelse går til GitHub). Send `runs-on: '"ubuntu-latest"'` for å tvinge GitHub-runner.
+   De to jobbene er bevisst ikke slått sammen: begge sjekknavnene er påkrevd i Norbruk, publify og Elavit.
 
 Security Advisor er bevisst ikke en PR-gate (den krever prosjektet i skyen); den kjøres ved utrulling og ukentlig.
 
@@ -235,7 +245,7 @@ Valgfrie inputs: `working-directory` (monorepo), `runs-on` (JSON), `supabase-ver
 `sql-guard.json` har to nøkler: `tester` (påkrevd, eldre drift-sjekker leser bare den) og `valgfrie` (f.eks.
 `06-ingen-user-metadata-i-autorisasjon`): sjekkes bare der fila finnes i konsumenten, mangel er ikke en feil.
 Når testene i framtid-security endres: `node scripts/sync-sql.mjs --manifest > sql-guard.json` her (PR mot dette repoet), ellers
-feiler framtid-security sin CI. Selvtest: `bash tests/supabase-drift.test.sh` og en egen workflow som kjører hele jobben mot en grønn fixture.
+feiler framtid-security sin CI. Selvtest: `bash tests/supabase-drift.test.sh`, `bash tests/supabase-porter.test.sh` og en egen workflow som kjører hele jobben mot en grønn fixture.
 
 ## supabase-live-drift.yml — drift-sjekk mot live stg/prd (FRA-1765)
 
