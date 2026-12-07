@@ -87,4 +87,34 @@ grep -Fq "needs.runner.outputs.etiketter || '\"ubuntu-latest\"'" <<< "$blokk" \
   || { echo "FEILET: lint-port mangler fallback til ubuntu-latest" >&2; exit 1; }
 echo "  ok: lint-port faller tilbake til ubuntu-latest"; ok=$((ok+1))
 
+# Ett runner-valg per kjøring: kalleren kan sende sitt valg inn, og da startes ikke lint-gate sin egen (hostede) runner-jobb.
+blokk="$(awk '/^  runner:/{f=1;next} f&&/^  [a-z-]+:$/{exit} f' "$WFD/lint-gate.yml")"
+grep -Fq "if: \${{ !inputs.hopp-over && inputs.runs-on == '' }}" <<< "$blokk" \
+  || { echo "FEILET: lint-gate sin runner-jobb hoppes ikke over når kalleren sender runs-on" >&2; exit 1; }
+echo "  ok: lint-gate starter ikke eget runner-valg når kalleren har valgt"; ok=$((ok+1))
+grep -E '^    runs-on:' "$WFD/lint-gate.yml" | grep -Fq "fromJSON(inputs.runs-on || needs.runner.outputs.etiketter || '\"ubuntu-latest\"')" \
+  || { echo "FEILET: lint-port bruker ikke kallerens runs-on med fallback til eget valg og ubuntu-latest" >&2; exit 1; }
+echo "  ok: lint-port bruker kallerens valg, ellers eget, ellers ubuntu-latest"; ok=$((ok+1))
+
+# Små jobber i felles PR-workflows skal ikke være låst til hostet runner (hver koster et fakturert minutt), og hver
+# runs-on som kan gi egen runner skal ha hele FRA-2060-vakten, ikke bare fork/sentry: kallerens input er ikke nok vern.
+for f in sikkerhet.yml supabase-test.yml lint-gate.yml; do
+  if grep -En '^    runs-on: ubuntu-latest' "$WFD/$f" >&2; then
+    echo "FEILET: $f har jobb låst til ubuntu-latest" >&2; exit 1
+  fi
+  while IFS= read -r linje; do
+    for krav in "github.event.pull_request.user.type == 'Bot'" "github.event.sender.type == 'Bot'" "endsWith(github.actor, '[bot]')" \
+      "endsWith(github.triggering_actor, '[bot]')" "startsWith(github.head_ref, 'renovate/')" "startsWith(github.head_ref, 'dependabot/')" \
+      "github.ref_protected" "startsWith(github.head_ref || github.ref_name, 'sentry/')"; do
+      case "$linje" in *"$krav"*) ;; *) echo "FEILET: runs-on i $f mangler: $krav" >&2; exit 1 ;; esac
+    done
+    ok=$((ok+1))
+  done < <(grep -E '^    runs-on:.*fromJSON' "$WFD/$f")
+done
+echo "  ok: sikkerhet, supabase-test og lint-gate følger runner-valget bak hele vakten"
+# Tom runs-on-input skal aldri krasje fromJSON i sikkerhet.yml (kallerens valg kan være tomt hvis runner-jobben feilet).
+[ "$(grep -cF "fromJSON(inputs.runs-on || '\"ubuntu-latest\"')" "$WFD/sikkerhet.yml")" = 3 ] \
+  || { echo "FEILET: sikkerhet.yml mangler fallback for tom runs-on i alle tre jobbene" >&2; exit 1; }
+echo "  ok: sikkerhet.yml tåler tom runs-on"; ok=$((ok+1))
+
 echo "runner-vakt: $ok kontroller ok"

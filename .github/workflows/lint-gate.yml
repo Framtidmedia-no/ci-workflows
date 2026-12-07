@@ -74,6 +74,13 @@ on:
           yngre enn 48 timer. Standard på. Sett false bare midlertidig (f.eks. Aikido eller GitHub nede).
         type: boolean
         default: true
+      runs-on:
+        description: >-
+          JSON for runs-on fra kallerens egen velg-runner-jobb (needs.runner.outputs.etiketter). Satt: den interne
+          runner-jobben hoppes over, så kjøringen har bare ett runner-valg (sparer en hostet minuttjobb per PR).
+          Tom (standard): porten velger runner selv som før. FRA-2060-vakten i runs-on gjelder uansett.
+        type: string
+        default: ''
 
 env:
   # Aikido Safe Chain (erstatter Socket sitt malware-vern). Låst versjon og sjekksum for install-skriptet fra
@@ -90,9 +97,11 @@ concurrency:
 jobs:
   # FRA-947: egne runnere først, GitHub sine når de er opptatt. Kallende jobb må ha `actions: read`
   # for at valget skal kunne se køen; uten det brukes GitHub sine runnere. Se velg-runner.yml.
+  # Har kalleren alt valgt runner (input runs-on), hoppes jobben over: velg-runner går på en hostet runner og koster
+  # et fakturert minutt hver gang, så ett valg per kjøring er nok.
   runner:
     name: Velg runner
-    if: ${{ !inputs.hopp-over }}
+    if: ${{ !inputs.hopp-over && inputs.runs-on == '' }}
     uses: Framtidmedia-no/ci-workflows/.github/workflows/velg-runner.yml@9744cd6997c4ca73464aa3cc5bd27a730d212540 # main
 
   lint-port:
@@ -101,7 +110,7 @@ jobs:
     # FRA-2060: !cancelled() gjør at et feilet runner-valg gir en kjøring på GitHub (fallback under),
     # ikke en hoppet påkrevd sjekk som ser grønn ut.
     if: ${{ !cancelled() && !inputs.hopp-over }}
-    runs-on: ${{ (startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !github.ref_protected) || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(needs.runner.outputs.etiketter || '"ubuntu-latest"') }}
+    runs-on: ${{ (startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !github.ref_protected) || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(inputs.runs-on || needs.runner.outputs.etiketter || '"ubuntu-latest"') }}
     timeout-minutes: 20
     env:
       WD: ${{ inputs.working-directory }}

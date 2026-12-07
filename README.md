@@ -478,6 +478,30 @@ Regler som må følges:
     runs-on: ${{ (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON(needs.runner.outputs.etiketter || '"ubuntu-latest"') }}
 ```
 
+- **Ett runner-valg per kjøring.** `velg-runner` går på en hostet runner (den er fallbacken når egne runnere er fulle eller nede),
+  og GitHub fakturerer minst ett minutt per jobb selv om den varer i sekunder. Har kjøringen alt en `runner`-jobb, send valget
+  videre i stedet for å la hver gjenbrukbar workflow velge på nytt: `lint-gate.yml` og `sikkerhet.yml` tar input `runs-on`.
+  I `lint-gate.yml` hoppes den interne `runner`-jobben over når inputen er satt; er den tom (f.eks. fordi kallerens valg feilet),
+  velger porten selv som før. FRA-2060-vakten står i hver `runs-on` uansett, så bot-, fork- og sentry-kjøringer går til GitHub
+  også om kalleren sender egne etiketter.
+
+```yaml
+  runner:
+    uses: Framtidmedia-no/ci-workflows/.github/workflows/velg-runner.yml@<sha>
+    permissions: { actions: read, contents: read }
+  lint-port:
+    needs: runner
+    if: ${{ !cancelled() }}
+    uses: Framtidmedia-no/ci-workflows/.github/workflows/lint-gate.yml@<sha>
+    with:
+      runs-on: ${{ needs.runner.outputs.etiketter }}
+    permissions: { actions: read, contents: read }
+```
+
+  Uten `runner`-jobb kan en jobb bruke `fromJSON(inputs.runs-on || vars.CI_RUNS_ON || '"ubuntu-latest"')` bak vakten, slik
+  `supabase-test.yml` gjør for både `pgtap` og `drift`. Det koster ingen hostet jobb, men gir heller ikke overløp til GitHub når
+  egne runnere er fulle eller nede (jobben venter i kø).
+
 `hopp-over` er en vanlig input. En PR som endrer repoets egen workflow-fil kan derfor sette den, på samme måte som den kan fjerne
 en jobb. Sparingen gjør ikke dette verre, men beskytter heller ikke mot det: vernet er review av `.github/` og `krav-sikkerhet`.
 
