@@ -1,13 +1,14 @@
 {
   "tester": {
-    "00-rls-paa-alle-tabeller.test.sql": "9526034d8dfbf23668d300f9a76aeafdaa8dc38f7e496747a3163e8f21ad7137",
-    "01-anon-kun-allowlist.test.sql": "ee3eac9b8bde06bf53f40139f5313cb1682a9dadd8f41917da6292729d5b6205",
-    "02-ingen-using-true.test.sql": "fd0c6be24b2a4a8e7edceeda79d9417b86d8694f13831055c0604e1c4c18bd15",
-    "03-anon-ingen-skriv.test.sql": "77fe7f0c647c4af33ef79ab8c3375373544f2c33a94468d5a48a834cb3a55bda",
-    "04-security-definer-search-path.test.sql": "bc685c8abb051444da5f379b96461b3caf30c2372c16a28484a7a14be80e98c8",
-    "05-views-security-invoker.test.sql": "8e3ba0729d83382243e035700be13182e2ce695b7efb5da0a886555706599aab"
+    "00-rls-paa-alle-tabeller.test.sql": "3f0204555c790ccd197a2e62a5e97f3bcfeb2802d71d11deb0795990b3761656",
+    "01-anon-kun-allowlist.test.sql": "c78082e0abf26fa9dd5c1e7808a735d7464164e000b549075a19c2467e743f51",
+    "02-ingen-using-true.test.sql": "c4dee8e0d07fab2e5a8460c1728f2bcc0e42186488ac594dac015fecee0e59ea",
+    "03-anon-ingen-skriv.test.sql": "5dc034e7ad22ca9b16263c860d9081d166be7818d1b921d37584d7bc3ecab40a",
+    "04-security-definer-search-path.test.sql": "03ad8d54dcf2f93f2d8aeb7ec7ebea936eb0f975ccd14a27700653583add5aa8",
+    "05-views-security-invoker.test.sql": "6b39478b4c103532ced7013d5af1dae0f162abfdcf7243aec92c536082fc37c6"
   },
   "valgfrie": {
-    "06-ingen-user-metadata-i-autorisasjon.test.sql": "633bde9cb5e209f9a3bbfb0d7dfabde9477d13d172eb976391e7d6d500bf0c27"
+    "06-ingen-user-metadata-i-autorisasjon.test.sql": "633bde9cb5e209f9a3bbfb0d7dfabde9477d13d172eb976391e7d6d500bf0c27",
+    "07-private-skjemaer-ingen-api-tilgang.test.sql": "f79d5639e4718350ae573101f63023d0b44857c1b962c6c5dbbdc7427cce56c6"
   }
 }
