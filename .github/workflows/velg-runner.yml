@@ -7,6 +7,10 @@
 # workflow_dispatch, schedule og merge_group. Push og workflow_dispatch av mennesker går til egne runnere,
 # også på ubeskyttede refs.
 #
+# Nødventil: er framtid-ci-2/-3 nede, kjør `gh variable set CI_NODOVERLOP --org Framtidmedia-no --body true`. Da går ALT
+# (også selve valg-jobben) til ubuntu-latest. Fjern den når runnerne er oppe igjen: `gh variable delete CI_NODOVERLOP --org Framtidmedia-no`.
+# Kjent: merge_group fra en fork-PR havner på egne runnere. Den kan bare oppstå etter menneskelig godkjenning i merge-køen.
+#
 # Overløp til GitHub er opt-in: sett repo-variabelen CI_TILLAT_OVERLOP=true, så brukes signalene under.
 # Uten den (standard) brukes verken signal 1 eller 2, og et oppslag som feiler gir fortsatt egne runnere.
 #
@@ -59,7 +63,7 @@ jobs:
     # en hostet runner: er alle egne opptatt, ville valget ellers stått i den samme køen det skal hjelpe oss ut av.
     # Jobben henter aldri PR-kode. sentry/*, fork, bot-kontoer, avhengighetsbrancher og ukjente hendelser
     # (FRA-2060) blir på GitHub sine engangsrunnere.
-    runs-on: ${{ (startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || (contains(vars.CI_RUNS_ON, 'self-hosted') && (vars.CI_TILLAT_OVERLOP != 'true' || vars.CI_ALDRI_OVERLOP == 'true')) && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || (contains(vars.CI_RUNS_ON, 'self-hosted') && (vars.CI_TILLAT_OVERLOP != 'true' || vars.CI_ALDRI_OVERLOP == 'true')) && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}
     timeout-minutes: 3
     outputs:
       # Fork får GitHub sin runner også hvis steget under skulle feile og kalleren har satt egne etiketter.
@@ -77,6 +81,8 @@ jobs:
           STATUS: ${{ vars.CI_RUNNER_STATUS }}
           # Overløp til GitHub er opt-in (FRA-2460): repo-variabel CI_TILLAT_OVERLOP=true. Uten den står jobbene i kø på egne runnere.
           TILLAT_OVERLOP: ${{ vars.CI_TILLAT_OVERLOP }}
+          # Nødventil (organisasjonsvariabel): true sender alt til GitHub sine runnere.
+          NODOVERLOP: ${{ vars.CI_NODOVERLOP }}
           # Bakoverkompatibel: CI_ALDRI_OVERLOP=true overstyrer CI_TILLAT_OVERLOP og gir alltid kø.
           ALDRI_OVERLOP: ${{ vars.CI_ALDRI_OVERLOP }}
           GREN: ${{ github.head_ref || github.ref_name }}
@@ -106,11 +112,16 @@ jobs:
           if [ "${PR_FORFATTER_TYPE:-}" = "Bot" ] || [ "${SENDER_TYPE:-}" = "Bot" ] || [[ "${AKTOR:-}" == *"[bot]" ]] || [[ "${UTLOSER:-}" == *"[bot]" ]]; then
             hostet_grunn="bot-konto"
           fi
-          case "$GREN" in renovate/*|dependabot/*) hostet_grunn="avhengighetsbranch" ;; esac
+          # Store/små bokstaver: startsWith i uttrykkene er case-insensitiv, så bash må være det også (tr, ikke ${,,}, så det virker i bash 3.2).
+          gren_lc="$(printf '%s' "$GREN" | tr '[:upper:]' '[:lower:]')"
+          case "$gren_lc" in renovate/*|dependabot/*) hostet_grunn="avhengighetsbranch" ;; esac
+          case "$gren_lc" in sentry/*) hostet_grunn="sentry/*-branch (kode fra Sentry-agenten)" ;; esac
           case "$HENDELSE" in
             pull_request|push|workflow_dispatch|schedule|merge_group) ;;
             *) hostet_grunn="hendelsen $HENDELSE" ;;
           esac
+          # Nødventil (organisasjonsvariabel CI_NODOVERLOP=true): alt til GitHub når egne runnere er nede.
+          [ "${NODOVERLOP:-}" = "true" ] && hostet_grunn="CI_NODOVERLOP=true (nødventil)"
           # Sentral status (alle repoer): fersk (maks 3 min, se toppen) og alle egne runnere opptatt.
           opptatt_sentralt=0; totalt_sentralt=0; alder_sentralt=999999
           # Bare «tall,tall,tall» godtas, så verdien aldri kan tolkes som kode i aritmetikken under.
@@ -125,10 +136,6 @@ jobs:
             # Først i kjeden, så ingen annen gren kan sette $BASE. Også github-etiketter overstyres.
             valg='"ubuntu-latest"'
             grunn="$hostet_grunn: kjøres bare på GitHub sine engangsrunnere"
-          elif [[ "$GREN" == sentry/* ]]; then
-            # Agent-brancher (FRA-1976) kjører kode fra Sentry-agenten. Den skal aldri på faste egne runnere,
-            # der den kunne lagt igjen noe for neste jobb: alltid GitHub sine engangsrunnere.
-            grunn="sentry/*-branch: kode fra Sentry-agenten kjøres bare på GitHub sine engangsrunnere"
           elif [ -n "$BASE" ] && echo "$BASE" | grep -q 'self-hosted' && { [ "$TILLAT_OVERLOP" != "true" ] || [ "$ALDRI_OVERLOP" = "true" ]; }; then
             # FRA-2460: kø er gratis, GitHub-minutter er ikke det: la jobbene vente på egne runnere uansett hvor travelt det er.
             valg="$BASE"

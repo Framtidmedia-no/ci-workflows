@@ -22,7 +22,7 @@ velg() { # hendelse pr-nummer head-repo aldri-overløp [github-etiketter]
     HENDELSE="$1" PR_NUMMER="$2" HEAD_REPO="$3" ALDRI_OVERLOP="$4" GITHUB_VALG="${5:-$HOSTET}" \
     BASE="$EGEN" TERSKEL=12 STATUS="${STATUS_T-}" TILLAT_OVERLOP="${TILLAT-}" GREN="${GREN_T-feature/x}" PR_FORFATTER_TYPE="${FORFATTER-User}" \
     SENDER_TYPE="${SENDER-User}" AKTOR="${AKTOR_T-utvikler}" UTLOSER="${UTLOSER_T-utvikler}" \
-    REF_BESKYTTET="${BESKYTTET-true}" bash "$TMP/velg.sh" > /dev/null 2>&1
+    NODOVERLOP="${NODOV-}" bash "$TMP/velg.sh" > /dev/null 2>&1
   grep '^etiketter=' "$ut" | tail -1 | cut -d= -f2-
 }
 forvent() { local navn="$1" onsket="$2" fikk; shift 2; fikk="$(velg "$@")"
@@ -47,18 +47,28 @@ UTLOSER_T='dependabot[bot]' forvent "bot som utløser går til GitHub" "$HOSTET"
 GREN_T=renovate/next-16 forvent "renovate/-branch går til GitHub" "$HOSTET" pull_request 7 "$R" true
 GREN_T=dependabot/npm/x forvent "dependabot/-branch går til GitHub" "$HOSTET" pull_request 7 "$R" true
 # FRA-2460: menneskestartede push/workflow_dispatch på ubeskyttet ref går til egne runnere (kø), ikke GitHub.
-BESKYTTET=false forvent "workflow_dispatch på ubeskyttet ref av menneske bruker egne runnere" "$EGEN" workflow_dispatch "" "" true
-BESKYTTET="" forvent "ukjent beskyttelse av menneskes dispatch bruker egne runnere" "$EGEN" workflow_dispatch "" "" true
-BESKYTTET=true forvent "workflow_dispatch på beskyttet ref bruker egne runnere" "$EGEN" workflow_dispatch "" "" true
-BESKYTTET=false forvent "push til ubeskyttet ref av menneske bruker egne runnere" "$EGEN" push "" "" ""
-BESKYTTET=false AKTOR_T='renovate[bot]' forvent "workflow_dispatch på ubeskyttet ref av bot går til GitHub" "$HOSTET" workflow_dispatch "" "" true
-BESKYTTET=false UTLOSER_T='dependabot[bot]' forvent "push på ubeskyttet ref utløst av bot går til GitHub" "$HOSTET" push "" "" true
-BESKYTTET=false GREN_T=sentry/fix-1 forvent "workflow_dispatch på sentry/-branch går til GitHub" "$HOSTET" workflow_dispatch "" "" true
-BESKYTTET=false GREN_T=renovate/x forvent "workflow_dispatch på renovate/-branch går til GitHub" "$HOSTET" workflow_dispatch "" "" true
-BESKYTTET=false GREN_T=dependabot/npm/x forvent "workflow_dispatch på dependabot/-branch av menneske går til GitHub" "$HOSTET" workflow_dispatch "" "" true
-BESKYTTET=false GREN_T=renovate/x forvent "push til renovate/-branch av menneske går til GitHub" "$HOSTET" push "" "" ""
-BESKYTTET=false GREN_T=dependabot/npm/x forvent "push til dependabot/-branch av menneske går til GitHub" "$HOSTET" push "" "" ""
+forvent "workflow_dispatch på ubeskyttet ref av menneske bruker egne runnere" "$EGEN" workflow_dispatch "" "" true
+forvent "ukjent beskyttelse av menneskes dispatch bruker egne runnere" "$EGEN" workflow_dispatch "" "" true
+forvent "workflow_dispatch på beskyttet ref bruker egne runnere" "$EGEN" workflow_dispatch "" "" true
+forvent "push til ubeskyttet ref av menneske bruker egne runnere" "$EGEN" push "" "" ""
+AKTOR_T='renovate[bot]' forvent "workflow_dispatch på ubeskyttet ref av bot går til GitHub" "$HOSTET" workflow_dispatch "" "" true
+UTLOSER_T='dependabot[bot]' forvent "push på ubeskyttet ref utløst av bot går til GitHub" "$HOSTET" push "" "" true
+GREN_T=sentry/fix-1 forvent "workflow_dispatch på sentry/-branch går til GitHub" "$HOSTET" workflow_dispatch "" "" true
+GREN_T=renovate/x forvent "workflow_dispatch på renovate/-branch går til GitHub" "$HOSTET" workflow_dispatch "" "" true
+GREN_T=dependabot/npm/x forvent "workflow_dispatch på dependabot/-branch av menneske går til GitHub" "$HOSTET" workflow_dispatch "" "" true
+GREN_T=renovate/x forvent "push til renovate/-branch av menneske går til GitHub" "$HOSTET" push "" "" ""
+GREN_T=dependabot/npm/x forvent "push til dependabot/-branch av menneske går til GitHub" "$HOSTET" push "" "" ""
 GREN_T=sentry/fix-1 forvent "PR fra sentry/-branch går til GitHub" "$HOSTET" pull_request 7 "$R" ""
+GREN_T=sentry/fix-1 forvent "sentry/ kan ikke få egne runnere via github-etiketter" "$HOSTET" pull_request 7 "$R" "" "$EGEN"
+GREN_T=Sentry/fix-1 forvent "Sentry/ med store bokstaver går til GitHub" "$HOSTET" pull_request 7 "$R" "" "$EGEN"
+GREN_T=SENTRY/fix-1 forvent "SENTRY/ går til GitHub" "$HOSTET" workflow_dispatch "" "" ""
+GREN_T=Renovate/x forvent "Renovate/ med store bokstaver går til GitHub" "$HOSTET" push "" "" ""
+GREN_T=Dependabot/npm/x forvent "Dependabot/ med store bokstaver går til GitHub" "$HOSTET" pull_request 7 "$R" ""
+# FRA-2460: nødventil CI_NODOVERLOP=true sender alt til GitHub (når egne runnere er nede).
+NODOV=true forvent "CI_NODOVERLOP=true: PR går til GitHub" "$HOSTET" pull_request 7 "$R" ""
+NODOV=true forvent "CI_NODOVERLOP=true: push går til GitHub" "$HOSTET" push "" "" true
+NODOV=true forvent "CI_NODOVERLOP=true: kan ikke overstyres av github-etiketter" "$HOSTET" pull_request 7 "$R" "" "$EGEN"
+NODOV=false forvent "CI_NODOVERLOP=false: egne runnere" "$EGEN" pull_request 7 "$R" ""
 forvent "ukjent hendelse går til GitHub" "$HOSTET" repository_dispatch "" "" true
 # FRA-2460: kø er standard. Overløp til GitHub bare med CI_TILLAT_OVERLOP=true (CI_ALDRI_OVERLOP=true overstyrer).
 FULLT="14,14,$(date +%s)"
@@ -77,7 +87,7 @@ FORFATTER=Bot forvent "bot kan ikke få egne runnere via github-etiketter" "$HOS
 linje="$(grep -E '^    runs-on:' "$WFD/velg-runner.yml")"
 for krav in "github.event.pull_request.user.type == 'Bot'" "github.event.sender.type == 'Bot'" "endsWith(github.actor, '[bot]')" \
   "endsWith(github.triggering_actor, '[bot]')" "startsWith(github.head_ref || github.ref_name, 'renovate/')" "startsWith(github.head_ref || github.ref_name, 'dependabot/')" \
-  "contains(vars.CI_RUNS_ON, 'self-hosted')" "vars.CI_TILLAT_OVERLOP"; do
+  "contains(vars.CI_RUNS_ON, 'self-hosted')" "vars.CI_TILLAT_OVERLOP" "vars.CI_NODOVERLOP == 'true'"; do
   case "$linje" in *"$krav"*) ok=$((ok+1)) ;; *) echo "FEILET: runs-on i velg-runner mangler: $krav" >&2; exit 1 ;; esac
 done
 # FRA-2460: valg-jobben skal selv kjøre på egne runnere, så ingen regel om ubeskyttet ref lenger.
@@ -132,7 +142,7 @@ for f in sikkerhet.yml supabase-test.yml lint-gate.yml; do
   while IFS= read -r linje; do
     for krav in "github.event.pull_request.user.type == 'Bot'" "github.event.sender.type == 'Bot'" "endsWith(github.actor, '[bot]')" \
       "endsWith(github.triggering_actor, '[bot]')" "startsWith(github.head_ref || github.ref_name, 'renovate/')" "startsWith(github.head_ref || github.ref_name, 'dependabot/')" \
-      "startsWith(github.head_ref || github.ref_name, 'sentry/')"; do
+      "startsWith(github.head_ref || github.ref_name, 'sentry/')" "vars.CI_NODOVERLOP == 'true'"; do
       case "$linje" in *"$krav"*) ;; *) echo "FEILET: runs-on i $f mangler: $krav" >&2; exit 1 ;; esac
     done
     case "$linje" in *ref_protected*) echo "FEILET: runs-on i $f sender fortsatt ubeskyttet ref til GitHub" >&2; exit 1 ;; esac
