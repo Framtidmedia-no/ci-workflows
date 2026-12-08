@@ -1,0 +1,9 @@
+# Repoets egne gitleaks-regler, kjedet inn av sikkerhet.yml (krever useDefault = true).
+[extend]
+useDefault = true
+
+# sql-guard.json inneholder sha256-hasher av pgTAP-testene, nøkkelnavnet er filnavnet (f.eks. «…ingen-api-tilgang…»).
+# generic-api-key slår feilaktig til på hashene. Filen har ingen hemmeligheter.
+[[allowlists]]
+description = "sha256-manifest for SQL-testene (ingen hemmeligheter)"
+paths = ['''^sql-guard\.json$''']
