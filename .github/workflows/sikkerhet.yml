@@ -89,7 +89,7 @@ env:
 jobs:
   gitleaks:
     name: Hemmeligheter (gitleaks)
-    runs-on: ${{ (startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !github.ref_protected) || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -199,7 +199,7 @@ jobs:
   audit:
     name: Avhengigheter (audit)
     if: ${{ !inputs.full-historikk }}
-    runs-on: ${{ (startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !github.ref_protected) || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -474,7 +474,7 @@ jobs:
   osv:
     name: Nye sårbarheter i lockfiler (OSV)
     if: ${{ !inputs.full-historikk }}
-    runs-on: ${{ (startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !github.ref_protected) || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
