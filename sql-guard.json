@@ -1,11 +1,11 @@
 {
   "tester": {
-    "00-rls-paa-alle-tabeller.test.sql": "3f0204555c790ccd197a2e62a5e97f3bcfeb2802d71d11deb0795990b3761656",
-    "01-anon-kun-allowlist.test.sql": "c78082e0abf26fa9dd5c1e7808a735d7464164e000b549075a19c2467e743f51",
-    "02-ingen-using-true.test.sql": "c4dee8e0d07fab2e5a8460c1728f2bcc0e42186488ac594dac015fecee0e59ea",
-    "03-anon-ingen-skriv.test.sql": "5dc034e7ad22ca9b16263c860d9081d166be7818d1b921d37584d7bc3ecab40a",
-    "04-security-definer-search-path.test.sql": "03ad8d54dcf2f93f2d8aeb7ec7ebea936eb0f975ccd14a27700653583add5aa8",
-    "05-views-security-invoker.test.sql": "6b39478b4c103532ced7013d5af1dae0f162abfdcf7243aec92c536082fc37c6"
+    "00-rls-paa-alle-tabeller.test.sql": "e67010c51b84d45467a509dacd60af835cbfbf435e8d1dc77bc68d10f00dc2e4",
+    "01-anon-kun-allowlist.test.sql": "1ad3e65330506ba96ad206cf5c5fab50cf4ed6b578e6775b2f9a976587a92016",
+    "02-ingen-using-true.test.sql": "8cacf2102f8799544c1d1b9ef52993a169f531a841e246557e7a653546247f6a",
+    "03-anon-ingen-skriv.test.sql": "7e9389646b5f116b2a1ef20a2fa88ed7e20ec5b5de55d75f006d6751d5b9c411",
+    "04-security-definer-search-path.test.sql": "777542e4461f09cf60c9b5b16630eaa777f1edfc6580448768e2ddd629da3874",
+    "05-views-security-invoker.test.sql": "1c831f138636307e66bc963e3609cd426ddfd036ae0d4b1c3f8a1c11568ea004"
   },
   "valgfrie": {
     "06-ingen-user-metadata-i-autorisasjon.test.sql": "633bde9cb5e209f9a3bbfb0d7dfabde9477d13d172eb976391e7d6d500bf0c27",
