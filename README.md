@@ -226,8 +226,8 @@ Kundedata-nivået i sikkerhetsstandarden, som påkrevd PR-sjekk i repoer med Sup
    Start og opprydding er flyttet ut i actionene `supabase-start-portsikker` og `supabase-stopp-portsikker` (egen seksjon under),
    (skriptene start.sh/stopp.sh kjøres via `$GITHUB_ACTION_PATH`, så de er låst til samme SHA som actionen). `supabase-test.yml` har samme logikk innlinet, så kallerens SHA-pin av workflowen dekker koden; testen sjekker at innlinet og action er identiske. Bruk alltid 40-tegns SHA, aldri `@main`.
    **Runner:** `runs-on`-inputen er tom som standard og betyr kallerens `vars.CI_RUNS_ON` (egne runnere), ellers `ubuntu-latest`,
-   bak hele FRA-2060-vakten (samme uttrykk som `velg-runner.yml`: sentry/*, fork, bot, avhengighetsbranch, ubeskyttet ref og ukjent
-   hendelse går til GitHub). Send `runs-on: '"ubuntu-latest"'` for å tvinge GitHub-runner.
+   bak hele FRA-2060-vakten (samme uttrykk som `velg-runner.yml`: sentry/*, fork, bot, avhengighetsbranch og ukjent
+   hendelse går til GitHub; push og workflow_dispatch av mennesker går til egne runnere også på ubeskyttede refs, FRA-2460). Send `runs-on: '"ubuntu-latest"'` for å tvinge GitHub-runner.
    De to jobbene er bevisst ikke slått sammen: begge sjekknavnene er påkrevd i Norbruk, publify og Elavit.
 
 Security Advisor er bevisst ikke en PR-gate (den krever prosjektet i skyen); den kjøres ved utrulling og ukentlig.
@@ -508,9 +508,10 @@ en jobb. Sparingen gjør ikke dette verre, men beskytter heller ikke mot det: ve
 Verifiser sparingen: `gh run view <id> --json jobs --jq '.jobs[] | [.name,.conclusion] | @tsv'` på en synk-PR skal vise `skipped` på de
 tunge jobbene, og Summary skal vise grunnen fra `tree-gronn`. En PR med endret kode skal vise `success`.
 
-`velg-runner.yml` sender fork, bot-kontoer (Renovate, Dependabot), `renovate/`- og `dependabot/`-brancher, push og `workflow_dispatch` på
-ubeskyttede refs og ukjente hendelser til GitHub sine runnere. Med `CI_ALDRI_OVERLOP=true` kjører selve valget på egne runnere og koster ingen hostet minuttjobb. Repoer med overløp
-beholder én hostet jobb, ellers ville valget stått i den samme køen. Når `hopp-over` er på, startes den ikke i det hele tatt.
+`velg-runner.yml` (FRA-2460: alt på egne runnere, kø i stedet for overløp) sender fork, bot-kontoer (Renovate, Dependabot), `renovate/`-, `dependabot/`- og `sentry/`-brancher
+og ukjente hendelser til GitHub sine runnere. Push og `workflow_dispatch` av mennesker går til egne runnere, også på ubeskyttede refs. Overløp til GitHub er opt-in med repo-variabelen
+`CI_TILLAT_OVERLOP=true` (`CI_ALDRI_OVERLOP=true` overstyrer den). Uten opt-in kjører selve valget på egne runnere og koster ingen hostet minuttjobb, og et oppslag som feiler gir egne runnere.
+Repoer med opt-in beholder én hostet valg-jobb, ellers ville valget stått i den samme køen. Når `hopp-over` er på, startes den ikke i det hele tatt.
 
 Selvtest: `bash tests/tree-gronn.test.sh` (falsk `gh`, ingen nettverk) og `selvtest-ci-sparing.yml` (ekte hendelser).
 

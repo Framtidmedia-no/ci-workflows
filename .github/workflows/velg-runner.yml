@@ -1,18 +1,24 @@
-# Felles runner-valg (FRA-947): egne runnere først, GitHub sine når de er opptatt.
+# Felles runner-valg (FRA-947, FRA-2460): alt på egne runnere, kø i stedet for overløp.
 #
-# CI_RUNS_ON (JSON, repo-variabel) er foretrukket runner, f.eks. ["self-hosted","framtid-ci"].
-# Er de egne runnerne så godt som fulle, sendes hele kjøringen til ubuntu-latest (inkludert i
-# abonnementet) i stedet for å stå i kø. Uten CI_RUNS_ON kjører alt på ubuntu-latest.
+# CI_RUNS_ON (JSON, repo-variabel) er runneren som brukes, f.eks. ["self-hosted","framtid-ci"]. Er de
+# egne runnerne opptatt, står jobbene i kø. Uten CI_RUNS_ON kjører alt på ubuntu-latest.
+# Alltid GitHub sine engangsrunnere (FRA-2060): PR fra fork, bot-kontoer ([bot]-aktør, bot som PR-forfatter
+# eller sender), renovate/*-, dependabot/*- og sentry/*-brancher og alle hendelser utenom pull_request, push,
+# workflow_dispatch, schedule og merge_group. Push og workflow_dispatch av mennesker går til egne runnere,
+# også på ubeskyttede refs.
 #
-# Signal 1 (alle repoer): runner-status.yml publiserer hvor mange egne runnere som er opptatt (CI_RUNNER_STATUS).
+# Overløp til GitHub er opt-in: sett repo-variabelen CI_TILLAT_OVERLOP=true, så brukes signalene under.
+# Uten den (standard) brukes verken signal 1 eller 2, og et oppslag som feiler gir fortsatt egne runnere.
+#
+# Signal 1 (bare med CI_TILLAT_OVERLOP=true, alle repoer): runner-status.yml publiserer hvor mange egne runnere som er opptatt (CI_RUNNER_STATUS).
 # Er alle opptatt og tallet er under 3 minutter gammelt, går kjøringen til GitHub. Tallet skrives
 # hvert 30. sekund (maks ett minutt gammelt) av timeren ci-runner-status på framtid-fs-worker
 # (GR-664). runner-status.yml på GitHub-cron er bare sikkerhetsnett: den kjører i praksis hvert
 # 13-22. minutt, så den alene ville gjort signalet utløpt mesteparten av tiden. Faller timeren ut,
 # blir tallet for gammelt og vi går tilbake til signal 2 (egne runnere brukes først).
-# Signal 2: jobber i det kallende repoet på self-hosted akkurat nå. Står EN jobb i kø, er alle
+# Signal 2 (bare med CI_TILLAT_OVERLOP=true): jobber i det kallende repoet på self-hosted akkurat nå. Står EN jobb i kø, er alle
 # runnerne opptatt, og kjøringen går til GitHub. Uten kø brukes terskelen (sum av kjørende jobber). Last fra ANDRE repoer på de samme runnerne
-# ser vi ikke herfra (github.token har ikke org-tilgang). Feiler oppslaget, velges ubuntu-latest.
+# ser vi ikke herfra (github.token har ikke org-tilgang). Feiler oppslaget, velges egne runnere.
 # Valget gjelder hele kjøringen, så en PR deles ikke mellom to miljøer.
 #
 # Bruk i kallende repo:
@@ -24,8 +30,9 @@
 #       runs-on: ${{ fromJSON(needs.runner.outputs.etiketter) }}
 #
 # Kallende jobb må ha `permissions: { actions: read, contents: read }`.
-# Variabler i kallende repo: CI_RUNS_ON, CI_ALDRI_OVERLOP (true = aldri overløp til GitHub, jobbene står i kø på egne runnere;
-# bruk på repoer med tung, parallell CI der betalte minutter ellers løper løpsk), CI_OVERLOP_TERSKEL (standard 12 av 14 runnere, fordelt på framtid-ci-2 og framtid-ci-3).
+# Variabler i kallende repo: CI_RUNS_ON, CI_TILLAT_OVERLOP (true = tillat overløp til GitHub når egne runnere er
+# opptatt; standard er kø), CI_ALDRI_OVERLOP (true = aldri overløp, overstyrer CI_TILLAT_OVERLOP; beholdt for
+# bakoverkompatibilitet), CI_OVERLOP_TERSKEL (standard 12 av 14 runnere, fordelt på framtid-ci-2 og framtid-ci-3).
 name: Velg runner
 
 on:
@@ -47,11 +54,12 @@ on:
 jobs:
   velg:
     name: Velg runner
-    # FRA-2060: med CI_ALDRI_OVERLOP=true er svaret alltid egne runnere, så selve valget kan kjøre der og
-    # koster ingen hostet minuttjobb. Repoer MED overløp må velge fra en hostet runner: er alle egne opptatt,
-    # ville valget ellers stått i den samme køen det skal hjelpe oss ut av. Jobben henter aldri PR-kode.
-    # sentry/*, fork, bot-kontoer, ubeskyttede refs og ukjente hendelser blir på GitHub sine engangsrunnere.
-    runs-on: ${{ (startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !github.ref_protected) || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || (vars.CI_ALDRI_OVERLOP == 'true' && contains(vars.CI_RUNS_ON, 'self-hosted')) && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}
+    # FRA-2460: kø er standard, så svaret er egne runnere og selve valget kjører der uten hostet minuttjobb.
+    # Bare repoer som har slått på overløp (CI_TILLAT_OVERLOP=true og ikke CI_ALDRI_OVERLOP=true) må velge fra
+    # en hostet runner: er alle egne opptatt, ville valget ellers stått i den samme køen det skal hjelpe oss ut av.
+    # Jobben henter aldri PR-kode. sentry/*, fork, bot-kontoer, avhengighetsbrancher og ukjente hendelser
+    # (FRA-2060) blir på GitHub sine engangsrunnere.
+    runs-on: ${{ (startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || (contains(vars.CI_RUNS_ON, 'self-hosted') && (vars.CI_TILLAT_OVERLOP != 'true' || vars.CI_ALDRI_OVERLOP == 'true')) && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}
     timeout-minutes: 3
     outputs:
       # Fork får GitHub sin runner også hvis steget under skulle feile og kalleren har satt egne etiketter.
@@ -67,7 +75,9 @@ jobs:
           TERSKEL: ${{ vars.CI_OVERLOP_TERSKEL || '12' }}
           # Organisasjonsvariabel fra runner-status.yml: «opptatt,totalt,tidsstempel». Gjelder alle repoer.
           STATUS: ${{ vars.CI_RUNNER_STATUS }}
-          # Repo-variabel CI_ALDRI_OVERLOP=true: aldri send kjøringen til GitHub fordi egne runnere er opptatt. Jobbene står i kø i stedet.
+          # Overløp til GitHub er opt-in (FRA-2460): repo-variabel CI_TILLAT_OVERLOP=true. Uten den står jobbene i kø på egne runnere.
+          TILLAT_OVERLOP: ${{ vars.CI_TILLAT_OVERLOP }}
+          # Bakoverkompatibel: CI_ALDRI_OVERLOP=true overstyrer CI_TILLAT_OVERLOP og gir alltid kø.
           ALDRI_OVERLOP: ${{ vars.CI_ALDRI_OVERLOP }}
           GREN: ${{ github.head_ref || github.ref_name }}
           HENDELSE: ${{ github.event_name }}
@@ -78,7 +88,6 @@ jobs:
           SENDER_TYPE: ${{ github.event.sender.type }}
           AKTOR: ${{ github.actor }}
           UTLOSER: ${{ github.triggering_actor }}
-          REF_BESKYTTET: ${{ github.ref_protected }}
         run: |
           # >>> velg
           valg="$GITHUB_VALG"
@@ -90,8 +99,8 @@ jobs:
             pull_request|pull_request_target) [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ] || er_fork=true ;;
             *) if [ -n "${PR_NUMMER:-}" ] && [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then er_fork=true; fi ;;
           esac
-          # FRA-2060: egne runnere er persistente. Alt som kjører tredjepartskode eller kode fra ubeskyttede refs
-          # holdes unna. Listen over hendelser er en tillatelsesliste: alt ukjent går til GitHub.
+          # FRA-2060: egne runnere er persistente. Alt som kjører tredjepartskode holdes unna. FRA-2460: push og
+          # workflow_dispatch på ubeskyttede refs av mennesker er vanlig utviklingsarbeid og går til egne runnere. Listen over hendelser er en tillatelsesliste: alt ukjent går til GitHub.
           hostet_grunn=""
           [ "$er_fork" = "true" ] && hostet_grunn="PR fra fork"
           if [ "${PR_FORFATTER_TYPE:-}" = "Bot" ] || [ "${SENDER_TYPE:-}" = "Bot" ] || [[ "${AKTOR:-}" == *"[bot]" ]] || [[ "${UTLOSER:-}" == *"[bot]" ]]; then
@@ -99,8 +108,7 @@ jobs:
           fi
           case "$GREN" in renovate/*|dependabot/*) hostet_grunn="avhengighetsbranch" ;; esac
           case "$HENDELSE" in
-            pull_request|schedule|merge_group) ;;
-            push|workflow_dispatch) [ "${REF_BESKYTTET:-}" = "true" ] || hostet_grunn="$HENDELSE på ubeskyttet ref" ;;
+            pull_request|push|workflow_dispatch|schedule|merge_group) ;;
             *) hostet_grunn="hendelsen $HENDELSE" ;;
           esac
           # Sentral status (alle repoer): fersk (maks 3 min, se toppen) og alle egne runnere opptatt.
@@ -121,11 +129,16 @@ jobs:
             # Agent-brancher (FRA-1976) kjører kode fra Sentry-agenten. Den skal aldri på faste egne runnere,
             # der den kunne lagt igjen noe for neste jobb: alltid GitHub sine engangsrunnere.
             grunn="sentry/*-branch: kode fra Sentry-agenten kjøres bare på GitHub sine engangsrunnere"
-          elif [ "$ALDRI_OVERLOP" = "true" ] && [ -n "$BASE" ] && echo "$BASE" | grep -q 'self-hosted'; then
-            # Kø er gratis, GitHub-minutter er ikke det: la jobbene vente på egne runnere uansett hvor travelt det er.
+          elif [ -n "$BASE" ] && echo "$BASE" | grep -q 'self-hosted' && { [ "$TILLAT_OVERLOP" != "true" ] || [ "$ALDRI_OVERLOP" = "true" ]; }; then
+            # FRA-2460: kø er gratis, GitHub-minutter er ikke det: la jobbene vente på egne runnere uansett hvor travelt det er.
             valg="$BASE"
-            grunn="CI_ALDRI_OVERLOP=true: venter i kø på egne runnere, sender aldri til GitHub fordi de er opptatt"
+            if [ "$ALDRI_OVERLOP" = "true" ]; then
+              grunn="CI_ALDRI_OVERLOP=true: venter i kø på egne runnere, sender aldri til GitHub fordi de er opptatt"
+            else
+              grunn="venter i kø på egne runnere (overløp til GitHub er ikke slått på med CI_TILLAT_OVERLOP=true)"
+            fi
           elif [ -n "$BASE" ] && echo "$BASE" | grep -q 'self-hosted'; then
+            # Overløp er slått på (CI_TILLAT_OVERLOP=true).
             belastning=0
             ko=0
             ok=1
@@ -139,7 +152,9 @@ jobs:
               done
             done
             if [ "$ok" != 1 ]; then
-              grunn="oppslaget feilet, bruker GitHub sine runnere"
+              # Et oppslag som feiler skal ikke koste GitHub-minutter: egne runnere, kø er greit.
+              valg="$BASE"
+              grunn="oppslaget feilet, bruker egne runnere (CI_TILLAT_OVERLOP=true, men uten pålitelig belastningstall)"
             elif sentralt_fullt; then
               grunn="alle egne runnere er opptatt ($opptatt_sentralt av $totalt_sentralt, status $alder_sentralt s gammel): sender til GitHub sine runnere"
             elif [ "$ko" -ge 1 ]; then

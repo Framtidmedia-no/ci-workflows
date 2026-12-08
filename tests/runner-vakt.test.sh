@@ -9,7 +9,7 @@ awk '/>>> velg/{f=1;next} /<<< velg/{f=0} f' "$WFD/velg-runner.yml" | sed 's/^  
 [ -s "$TMP/velg.sh" ] || { echo "FEILET: fant ikke velg-skriptet i velg-runner.yml"; exit 1; }
 
 mkdir -p "$TMP/bin"
-printf '#!/usr/bin/env bash\nexit 0\n' > "$TMP/bin/gh"
+printf '#!/usr/bin/env bash\n[ -n "${GH_FEIL:-}" ] && exit 1\nexit 0\n' > "$TMP/bin/gh"
 chmod +x "$TMP/bin/gh"
 
 R=eier/repo
@@ -20,7 +20,7 @@ velg() { # hendelse pr-nummer head-repo aldri-overløp [github-etiketter]
   local ut="$TMP/output"; : > "$ut"
   env PATH="$TMP/bin:$PATH" GITHUB_OUTPUT="$ut" GITHUB_STEP_SUMMARY=/dev/null GITHUB_REPOSITORY="$R" GITHUB_RUN_ID=1 \
     HENDELSE="$1" PR_NUMMER="$2" HEAD_REPO="$3" ALDRI_OVERLOP="$4" GITHUB_VALG="${5:-$HOSTET}" \
-    BASE="$EGEN" TERSKEL=12 STATUS="" GREN="${GREN_T-feature/x}" PR_FORFATTER_TYPE="${FORFATTER-User}" \
+    BASE="$EGEN" TERSKEL=12 STATUS="${STATUS_T-}" TILLAT_OVERLOP="${TILLAT-}" GREN="${GREN_T-feature/x}" PR_FORFATTER_TYPE="${FORFATTER-User}" \
     SENDER_TYPE="${SENDER-User}" AKTOR="${AKTOR_T-utvikler}" UTLOSER="${UTLOSER_T-utvikler}" \
     REF_BESKYTTET="${BESKYTTET-true}" bash "$TMP/velg.sh" > /dev/null 2>&1
   grep '^etiketter=' "$ut" | tail -1 | cut -d= -f2-
@@ -46,20 +46,39 @@ AKTOR_T='renovate[bot]' forvent "renovate[bot] som aktør går til GitHub" "$HOS
 UTLOSER_T='dependabot[bot]' forvent "bot som utløser går til GitHub" "$HOSTET" pull_request 7 "$R" true
 GREN_T=renovate/next-16 forvent "renovate/-branch går til GitHub" "$HOSTET" pull_request 7 "$R" true
 GREN_T=dependabot/npm/x forvent "dependabot/-branch går til GitHub" "$HOSTET" pull_request 7 "$R" true
-BESKYTTET=false forvent "workflow_dispatch på ubeskyttet ref går til GitHub" "$HOSTET" workflow_dispatch "" "" true
-BESKYTTET="" forvent "ukjent beskyttelse går til GitHub" "$HOSTET" workflow_dispatch "" "" true
+# FRA-2460: menneskestartede push/workflow_dispatch på ubeskyttet ref går til egne runnere (kø), ikke GitHub.
+BESKYTTET=false forvent "workflow_dispatch på ubeskyttet ref av menneske bruker egne runnere" "$EGEN" workflow_dispatch "" "" true
+BESKYTTET="" forvent "ukjent beskyttelse av menneskes dispatch bruker egne runnere" "$EGEN" workflow_dispatch "" "" true
 BESKYTTET=true forvent "workflow_dispatch på beskyttet ref bruker egne runnere" "$EGEN" workflow_dispatch "" "" true
-BESKYTTET=false forvent "push til ubeskyttet ref går til GitHub" "$HOSTET" push "" "" true
+BESKYTTET=false forvent "push til ubeskyttet ref av menneske bruker egne runnere" "$EGEN" push "" "" ""
+BESKYTTET=false AKTOR_T='renovate[bot]' forvent "workflow_dispatch på ubeskyttet ref av bot går til GitHub" "$HOSTET" workflow_dispatch "" "" true
+BESKYTTET=false UTLOSER_T='dependabot[bot]' forvent "push på ubeskyttet ref utløst av bot går til GitHub" "$HOSTET" push "" "" true
+BESKYTTET=false GREN_T=sentry/fix-1 forvent "workflow_dispatch på sentry/-branch går til GitHub" "$HOSTET" workflow_dispatch "" "" true
+BESKYTTET=false GREN_T=renovate/x forvent "workflow_dispatch på renovate/-branch går til GitHub" "$HOSTET" workflow_dispatch "" "" true
+GREN_T=sentry/fix-1 forvent "PR fra sentry/-branch går til GitHub" "$HOSTET" pull_request 7 "$R" ""
 forvent "ukjent hendelse går til GitHub" "$HOSTET" repository_dispatch "" "" true
+# FRA-2460: kø er standard. Overløp til GitHub bare med CI_TILLAT_OVERLOP=true (CI_ALDRI_OVERLOP=true overstyrer).
+FULLT="14,14,$(date +%s)"
+STATUS_T="$FULLT" forvent "alle opptatt uten CI_TILLAT_OVERLOP: kø på egne runnere" "$EGEN" pull_request 7 "$R" ""
+STATUS_T="$FULLT" TILLAT=false forvent "alle opptatt med CI_TILLAT_OVERLOP=false: kø på egne runnere" "$EGEN" pull_request 7 "$R" ""
+STATUS_T="$FULLT" TILLAT=true forvent "alle opptatt med CI_TILLAT_OVERLOP=true: GitHub" "$HOSTET" pull_request 7 "$R" ""
+STATUS_T="14,14,$(( $(date +%s) - 1000 ))" TILLAT=true forvent "utløpt status med CI_TILLAT_OVERLOP=true: egne runnere" "$EGEN" pull_request 7 "$R" ""
+STATUS_T="2,14,$(date +%s)" TILLAT=true forvent "ledig kapasitet med CI_TILLAT_OVERLOP=true: egne runnere" "$EGEN" pull_request 7 "$R" ""
+STATUS_T="$FULLT" TILLAT=true forvent "CI_ALDRI_OVERLOP=true overstyrer CI_TILLAT_OVERLOP=true" "$EGEN" pull_request 7 "$R" true
+GH_FEIL=1 forvent "oppslag som feiler gir egne runnere uten opt-in" "$EGEN" pull_request 7 "$R" ""
+GH_FEIL=1 TILLAT=true forvent "oppslag som feiler gir egne runnere også med opt-in" "$EGEN" pull_request 7 "$R" ""
+STATUS_T="$FULLT" TILLAT=true forvent "fullt med opt-in: fork går fortsatt til GitHub" "$HOSTET" pull_request 7 annen/fork ""
 FORFATTER=Bot forvent "bot kan ikke få egne runnere via github-etiketter" "$HOSTET" pull_request 7 "$R" true "$EGEN"
 
 # Selve valg-jobben skal ikke starte på egen runner for disse, og et krasjet valg skal aldri gi egen runner.
 linje="$(grep -E '^    runs-on:' "$WFD/velg-runner.yml")"
 for krav in "github.event.pull_request.user.type == 'Bot'" "github.event.sender.type == 'Bot'" "endsWith(github.actor, '[bot]')" \
   "endsWith(github.triggering_actor, '[bot]')" "startsWith(github.head_ref, 'renovate/')" "startsWith(github.head_ref, 'dependabot/')" \
-  "github.ref_protected"; do
+  "contains(vars.CI_RUNS_ON, 'self-hosted')" "vars.CI_TILLAT_OVERLOP"; do
   case "$linje" in *"$krav"*) ok=$((ok+1)) ;; *) echo "FEILET: runs-on i velg-runner mangler: $krav" >&2; exit 1 ;; esac
 done
+# FRA-2460: valg-jobben skal selv kjøre på egne runnere, så ingen regel om ubeskyttet ref lenger.
+case "$linje" in *ref_protected*) echo "FEILET: runs-on i velg-runner sender fortsatt ubeskyttet ref til GitHub" >&2; exit 1 ;; esac
 grep -Fq "contains(inputs.github-etiketter, 'self-hosted') && '\"ubuntu-latest\"'" "$WFD/velg-runner.yml" \
   || { echo "FEILET: fallback i velg-runner kan gi egen runner" >&2; exit 1; }
 grep -E '^    runs-on:' "$WFD/tree-gronn.yml" | grep -Fq 'inputs.sparing' \
@@ -77,6 +96,11 @@ for f in "$WFD"/*.yml; do
   done < <(grep -E '^[[:space:]]+runs-on:.*fromJSON' "$f")
 done
 echo "  ok: alle runs-on med fromJSON har fork-vakt"
+for f in "$WFD"/*.yml; do
+  case "$(basename "$f")" in selvtest-ci-sparing.yml) continue ;; esac
+  if grep -E '^[[:space:]]+runs-on:' "$f" | grep -q 'ref_protected'; then echo "FEILET: $(basename "$f") sender ubeskyttet ref til GitHub (FRA-2460)" >&2; exit 1; fi
+done
+echo "  ok: ingen runs-on sender ubeskyttet ref til GitHub"; ok=$((ok+1))
 
 # Lint-porten: feilet runner-valg skal gi en kjøring på GitHub, ikke en hoppet sjekk.
 blokk="$(awk '/^  lint-port:/{f=1} f&&/^    steps:/{exit} f' "$WFD/lint-gate.yml")"
@@ -105,9 +129,10 @@ for f in sikkerhet.yml supabase-test.yml lint-gate.yml; do
   while IFS= read -r linje; do
     for krav in "github.event.pull_request.user.type == 'Bot'" "github.event.sender.type == 'Bot'" "endsWith(github.actor, '[bot]')" \
       "endsWith(github.triggering_actor, '[bot]')" "startsWith(github.head_ref, 'renovate/')" "startsWith(github.head_ref, 'dependabot/')" \
-      "github.ref_protected" "startsWith(github.head_ref || github.ref_name, 'sentry/')"; do
+      "startsWith(github.head_ref || github.ref_name, 'sentry/')"; do
       case "$linje" in *"$krav"*) ;; *) echo "FEILET: runs-on i $f mangler: $krav" >&2; exit 1 ;; esac
     done
+    case "$linje" in *ref_protected*) echo "FEILET: runs-on i $f sender fortsatt ubeskyttet ref til GitHub" >&2; exit 1 ;; esac
     ok=$((ok+1))
   done < <(grep -E '^    runs-on:.*fromJSON' "$WFD/$f")
 done
