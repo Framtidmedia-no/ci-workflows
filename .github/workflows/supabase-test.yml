@@ -66,7 +66,7 @@ jobs:
     name: SQL-testene er lik kanonisk (framtid-security)
     # Samme runner-valg og FRA-2060-vakt som pgtap: jobben er noen sekunder lang, men en hostet jobb faktureres som et
     # helt minutt. Den bruker ingen hemmeligheter og har bare lesetilgang (curl, node og sha256 i PR-ens arbeidskopi).
-    runs-on: ${{ (startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(inputs.runs-on || vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ (startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(inputs.runs-on || vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -128,7 +128,7 @@ jobs:
     if: ${{ !inputs.hopp-over }}
     # FRA-2339: egne runnere bak hele FRA-2060-vakten (samme uttrykk som velg-runner.yml jobs.velg.runs-on).
     # sentry/*, fork, bot-kontoer, avhengighetsbrancher, ubeskyttede refs og ukjente hendelser blir på GitHub.
-    runs-on: ${{ (startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(inputs.runs-on || vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ (startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(inputs.runs-on || vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 20
     defaults:
       run:

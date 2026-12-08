@@ -55,6 +55,9 @@ BESKYTTET=false AKTOR_T='renovate[bot]' forvent "workflow_dispatch på ubeskytte
 BESKYTTET=false UTLOSER_T='dependabot[bot]' forvent "push på ubeskyttet ref utløst av bot går til GitHub" "$HOSTET" push "" "" true
 BESKYTTET=false GREN_T=sentry/fix-1 forvent "workflow_dispatch på sentry/-branch går til GitHub" "$HOSTET" workflow_dispatch "" "" true
 BESKYTTET=false GREN_T=renovate/x forvent "workflow_dispatch på renovate/-branch går til GitHub" "$HOSTET" workflow_dispatch "" "" true
+BESKYTTET=false GREN_T=dependabot/npm/x forvent "workflow_dispatch på dependabot/-branch av menneske går til GitHub" "$HOSTET" workflow_dispatch "" "" true
+BESKYTTET=false GREN_T=renovate/x forvent "push til renovate/-branch av menneske går til GitHub" "$HOSTET" push "" "" ""
+BESKYTTET=false GREN_T=dependabot/npm/x forvent "push til dependabot/-branch av menneske går til GitHub" "$HOSTET" push "" "" ""
 GREN_T=sentry/fix-1 forvent "PR fra sentry/-branch går til GitHub" "$HOSTET" pull_request 7 "$R" ""
 forvent "ukjent hendelse går til GitHub" "$HOSTET" repository_dispatch "" "" true
 # FRA-2460: kø er standard. Overløp til GitHub bare med CI_TILLAT_OVERLOP=true (CI_ALDRI_OVERLOP=true overstyrer).
@@ -73,7 +76,7 @@ FORFATTER=Bot forvent "bot kan ikke få egne runnere via github-etiketter" "$HOS
 # Selve valg-jobben skal ikke starte på egen runner for disse, og et krasjet valg skal aldri gi egen runner.
 linje="$(grep -E '^    runs-on:' "$WFD/velg-runner.yml")"
 for krav in "github.event.pull_request.user.type == 'Bot'" "github.event.sender.type == 'Bot'" "endsWith(github.actor, '[bot]')" \
-  "endsWith(github.triggering_actor, '[bot]')" "startsWith(github.head_ref, 'renovate/')" "startsWith(github.head_ref, 'dependabot/')" \
+  "endsWith(github.triggering_actor, '[bot]')" "startsWith(github.head_ref || github.ref_name, 'renovate/')" "startsWith(github.head_ref || github.ref_name, 'dependabot/')" \
   "contains(vars.CI_RUNS_ON, 'self-hosted')" "vars.CI_TILLAT_OVERLOP"; do
   case "$linje" in *"$krav"*) ok=$((ok+1)) ;; *) echo "FEILET: runs-on i velg-runner mangler: $krav" >&2; exit 1 ;; esac
 done
@@ -128,7 +131,7 @@ for f in sikkerhet.yml supabase-test.yml lint-gate.yml; do
   fi
   while IFS= read -r linje; do
     for krav in "github.event.pull_request.user.type == 'Bot'" "github.event.sender.type == 'Bot'" "endsWith(github.actor, '[bot]')" \
-      "endsWith(github.triggering_actor, '[bot]')" "startsWith(github.head_ref, 'renovate/')" "startsWith(github.head_ref, 'dependabot/')" \
+      "endsWith(github.triggering_actor, '[bot]')" "startsWith(github.head_ref || github.ref_name, 'renovate/')" "startsWith(github.head_ref || github.ref_name, 'dependabot/')" \
       "startsWith(github.head_ref || github.ref_name, 'sentry/')"; do
       case "$linje" in *"$krav"*) ;; *) echo "FEILET: runs-on i $f mangler: $krav" >&2; exit 1 ;; esac
     done
