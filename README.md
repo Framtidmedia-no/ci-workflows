@@ -279,7 +279,7 @@ ikke post-steg, så stopp-actionen legges til av kalleren i `if: ${{ always() }}
 | `studio-port`, `studio-url` | `SUPABASE_STUDIO_PORT`, `SUPABASE_STUDIO_URL` | Studio (kjører bare når `studio` ikke er ekskludert) |
 | `inbucket-port`, `inbucket-url` | `SUPABASE_INBUCKET_PORT`, `SUPABASE_INBUCKET_URL` | e-postinnboksen (Mailpit; kjører bare når `mailpit` ikke er ekskludert) |
 | `shadow-port`, `pooler-port` | | shadow-databasen og connection pooler |
-| `project-id` | `SB_PROJECT_ID` | unikt prosjekt-id (brukes av stopp-actionen) |
+| `project-id` | `SB_PROJECT_ID` | unikt prosjekt-id på formatet `<repo>-<run_id>-<attempt>-<8 hex>`, høyst 40 tegn (repo-delen kuttes og normaliseres til `[a-zA-Z0-9_.-]`, starter med bokstav). Supabase CLI kutter project_id til 40 tegn i docker-label og navn, så en lengre id gir stacker som stopp ikke finner (FRA-2463). Stopp-actionen rydder også alle andre stacker med prefikset i `SB_PROJECT_PREFIKS` (`<repo>-<run_id>-<attempt>-`) og label kuttet til 40 tegn |
 | `original-project-id` | `SUPABASE_ORIGINAL_PROJECT_ID` | `project_id` slik det sto i `config.toml` (f.eks. for seed-skript som vil ha stack-navnet) |
 
 Apper som antar faste porter (`http://127.0.0.1:54321`, `...:54322`) må i stedet lese portene fra disse variablene. Verktøy som leser
