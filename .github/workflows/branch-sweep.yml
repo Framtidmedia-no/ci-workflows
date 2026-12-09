@@ -46,6 +46,7 @@ permissions: {}
 jobs:
   sveip:
     name: Slett mergede brancher eldre enn ${{ inputs.min-age-days || '7' }} dager
+    # Sikkerhetsport: bruker en PAT som kan slette brancher i tre eiere, så engangsrunner (FRA-2460).
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:

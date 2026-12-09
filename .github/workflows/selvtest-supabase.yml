@@ -27,7 +27,7 @@ permissions:
 jobs:
   drift-logikk:
     name: drift-jobben fanger håndredigert, manglende og utdatert
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -57,6 +57,7 @@ jobs:
   # Sjekker at outputs og miljøvariabler peker på den kjørende stacken, og at opprydding fjerner alt.
   action-fixture:
     name: start-/stopp-actionene gir riktige outputs og miljøvariabler (grønn fixture)
+    # Må på GitHub: tester start-/stopp-actionene for portsikkerhet på en hostet engangsrunner (FRA-2460).
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

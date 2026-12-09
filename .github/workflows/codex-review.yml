@@ -59,6 +59,7 @@ jobs:
     # Pinnet til 24.04: på ubuntu-latest (26.04) feiler codex-action sin drop-sudo med
     # «Could not restrict access to /run/dbus/system_bus_socket». Ikke senk safety-strategy; bytt image når
     # openai/codex-action støtter 26.04.
+    # Sikkerhetsport: engangsrunner, så en tidligere jobb på persistent runner ikke kan påvirke resultatet (FRA-2460).
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     if: >-

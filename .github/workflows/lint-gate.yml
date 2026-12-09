@@ -102,7 +102,7 @@ jobs:
   runner:
     name: Velg runner
     if: ${{ !inputs.hopp-over && inputs.runs-on == '' }}
-    uses: Framtidmedia-no/ci-workflows/.github/workflows/velg-runner.yml@9744cd6997c4ca73464aa3cc5bd27a730d212540 # main
+    uses: Framtidmedia-no/ci-workflows/.github/workflows/velg-runner.yml@728e2a8f613402ef3e28f7580d0f7c57e49f5b22 # main 2026-12-09 (FRA-2460)
 
   lint-port:
     name: Lint-port (endrede filer + terskel mot base)

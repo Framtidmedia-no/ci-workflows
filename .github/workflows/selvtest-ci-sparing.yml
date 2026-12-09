@@ -26,6 +26,7 @@ jobs:
     name: Tung jobb (selvtest)
     needs: tre
     if: ${{ !cancelled() && needs.tre.outputs.hopp-tung != 'true' }}
+    # Må på GitHub: tester CI-sparingen mot ekte GitHub-hendelser, og tree-gronn kjører hostet i dette selvtestoppsettet (FRA-2460).
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
