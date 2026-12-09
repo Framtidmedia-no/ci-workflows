@@ -102,6 +102,7 @@ env:
 jobs:
   triage:
     name: Triage (bare lesing)
+    # Sikkerhetsport: engangsrunner, så en tidligere jobb på persistent runner ikke kan påvirke resultatet (FRA-2460).
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -557,6 +558,7 @@ jobs:
     name: Koble Sentry-saken til Linear-saken
     needs: triage
     if: (needs.triage.outputs.kjor == 'true' || needs.triage.outputs.koble_kun == 'true') && needs.triage.outputs.linear_uuid != ''
+    # Sikkerhetsport: engangsrunner, så en tidligere jobb på persistent runner ikke kan påvirke resultatet (FRA-2460).
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -592,6 +594,7 @@ jobs:
     name: Fiks (agent, leverer bare en patch)
     needs: triage
     if: needs.triage.outputs.fiks == 'true'
+    # Sikkerhetsport: engangsrunner, så en tidligere jobb på persistent runner ikke kan påvirke resultatet (FRA-2460).
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -775,6 +778,7 @@ jobs:
     name: Testbevis (ren checkout, ingen hemmeligheter)
     needs: [triage, fiks]
     if: needs.fiks.outputs.patch != ''
+    # Sikkerhetsport: engangsrunner, så en tidligere jobb på persistent runner ikke kan påvirke resultatet (FRA-2460).
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -904,6 +908,7 @@ jobs:
     needs: [triage, fiks, bevis]
     # Bare når repoets CI ikke gir hemmeligheter til agentens kode (ci_trygg). Ellers pushes ingenting.
     if: needs.bevis.outputs.testbevis == 'true' && needs.triage.outputs.push == 'true'
+    # Sikkerhetsport: engangsrunner, så en tidligere jobb på persistent runner ikke kan påvirke resultatet (FRA-2460).
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -1000,6 +1005,7 @@ jobs:
     name: Port, merge og kommentarer
     needs: [triage, fiks, bevis, publiser]
     if: always() && needs.triage.outputs.kjor == 'true'
+    # Sikkerhetsport: engangsrunner, så en tidligere jobb på persistent runner ikke kan påvirke resultatet (FRA-2460).
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:

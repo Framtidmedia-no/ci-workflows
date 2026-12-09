@@ -155,4 +155,64 @@ echo "  ok: sikkerhet, supabase-test og lint-gate følger runner-valget bak hele
   || { echo "FEILET: sikkerhet.yml mangler fallback for tom runs-on i alle tre jobbene" >&2; exit 1; }
 echo "  ok: sikkerhet.yml tåler tom runs-on"; ok=$((ok+1))
 
+# FRA-2460: lint-gate må kalle en velg-runner som ikke sender overløp/flere hendelser til GitHub (gammel pin gjorde det).
+pin="$(grep -E '^[[:space:]]+uses: Framtidmedia-no/ci-workflows/\.github/workflows/velg-runner\.yml@' "$WFD/lint-gate.yml")"
+case "$pin" in *9744cd6997c4ca73464aa3cc5bd27a730d212540*) echo "FEILET: lint-gate peker fortsatt på gammel velg-runner (9744cd6)" >&2; exit 1 ;; esac
+grep -Eq '@[0-9a-f]{40} # main 2026-12-09 \(FRA-2460\)$' <<< "$pin" \
+  || { echo "FEILET: lint-gate sin velg-runner-pin er ikke en full SHA med kommentaren «# main 2026-12-09 (FRA-2460)»" >&2; exit 1; }
+echo "  ok: lint-gate bruker oppdatert velg-runner"; ok=$((ok+1))
+
+# FRA-2460: alle jobber i gjenbrukbare workflows går bak vaktgruppen og vars.CI_RUNS_ON, unntatt sikkerhetsporter og
+# tester av GitHub-oppførsel. Disse står på GitHub og må ha en kommentar som sier hvorfor.
+CANON="(vars.CI_NODOVERLOP == 'true' || startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('[\"pull_request\",\"push\",\"workflow_dispatch\",\"schedule\",\"merge_group\"]'), github.event_name)) && 'ubuntu-latest' ||"
+CANON="${CANON//\\\"/\"}"
+FRITT="fromJSON(vars.CI_RUNS_ON || '\"ubuntu-latest\"')"
+# Antall jobber som bevisst blir på GitHub, per fil. Filer som ikke står her skal ha 0.
+blir_antall() { # fil -> antall (bash 3.2 på macOS har ikke assosiative arrayer)
+  case "$1" in
+    claude-review.yml|codex-review.yml|dependency-sak.yml|doppler-synk.yml|runner-status.yml|sentry-lukk.yml|branch-sweep.yml|selvtest-ci-sparing.yml|selvtest-supabase.yml) echo 1 ;;
+    selvtest.yml) echo 2 ;;
+    sentry-agent.yml) echo 6 ;;
+    *) echo 0 ;;
+  esac
+}
+for f in "$WFD"/*.yml; do
+  n="$(basename "$f")"; fast=0
+  while IFS= read -r rad; do
+    nr="${rad%%:*}"; linje="${rad#*:}"
+    case "$linje" in
+      *"fromJSON"*)
+        case "$linje" in *"$CANON"*) ;; *) continue ;; esac ;;  # egne uttrykk dekkes av sjekkene over
+      *"runs-on: ubuntu-"*)
+        fast=$((fast+1))
+        sed -n "$((nr>8?nr-8:1)),$((nr-1))p" "$f" | grep -Eq '# (Sikkerhetsport|Må på GitHub):' \
+          || { echo "FEILET: $n:$nr ligger fast på GitHub uten kommentar «# Sikkerhetsport:» eller «# Må på GitHub:»" >&2; exit 1; } ;;
+    esac
+  done < <(grep -nE '^[[:space:]]+runs-on:' "$f")
+  [ "$fast" = "$(blir_antall "$n")" ] \
+    || { echo "FEILET: $n har $fast jobber låst til GitHub, forventet $(blir_antall "$n")" >&2; exit 1; }
+  ok=$((ok+1))
+done
+echo "  ok: faste GitHub-jobber er kommentert og telt, resten følger vaktgruppen"
+for n in actionlint.yml selvtest-live-drift.yml selvtest-sikkerhet.yml; do
+  grep -E '^[[:space:]]+runs-on:' "$WFD/$n" | grep -Fq "$CANON $FRITT" \
+    || { echo "FEILET: $n mangler vaktgruppen + vars.CI_RUNS_ON" >&2; exit 1; }
+  ok=$((ok+1))
+done
+[ "$(grep -cF "$CANON $FRITT" "$WFD/selvtest.yml")" = 9 ] || { echo "FEILET: selvtest.yml skal ha 9 jobber bak vaktgruppen" >&2; exit 1; }
+[ "$(grep -cF "$CANON $FRITT" "$WFD/selvtest-supabase.yml")" = 1 ] || { echo "FEILET: selvtest-supabase.yml skal ha 1 jobb bak vaktgruppen" >&2; exit 1; }
+echo "  ok: actionlint og selvtester følger vaktgruppen"; ok=$((ok+1))
+
+# FRA-2460: en jobb som venter på velg-runner må ha !cancelled() i if, ellers blir den «skipped» (grønn) når valget feiler.
+for f in "$WFD"/*.yml; do
+  awk -v F="$(basename "$f")" '
+    /^  [a-zA-Z0-9_-]+:[[:space:]]*$/ { if (jobb != "" && bruker && !har) { print "FEILET: " F " jobb " jobb " har needs: runner uten !cancelled()" > "/dev/stderr"; feil=1 }
+                                        jobb=$1; bruker=0; har=0 }
+    /^    needs:.*(runner|velg)/ { bruker=1 }
+    /^    if:.*!cancelled\(\)/ { har=1 }
+    END { if (jobb != "" && bruker && !har) { print "FEILET: " F " jobb " jobb " har needs: runner uten !cancelled()" > "/dev/stderr"; feil=1 } exit feil }
+  ' "$f" || exit 1
+done
+echo "  ok: alle jobber med needs på runner-valg har !cancelled()"; ok=$((ok+1))
+
 echo "runner-vakt: $ok kontroller ok"

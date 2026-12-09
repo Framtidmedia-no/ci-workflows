@@ -22,6 +22,7 @@ permissions:
 jobs:
   publiser:
     name: Publiser runner-status
+    # Sikkerhetsport: må kunne kjøre når de egne runnerne er opptatt eller nede, så den kan ikke ligge på dem (FRA-2460).
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:

@@ -10,7 +10,7 @@ permissions:
 jobs:
   ssrf-drift:
     name: ssrf-drift.yml avviser manipulerte filer
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -22,7 +22,7 @@ jobs:
       - run: node --test tests/ssrf-drift.test.mjs
   doppler-synk:
     name: doppler-synk-motoren (register, verifisering, vask, varsling)
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -35,7 +35,7 @@ jobs:
       - run: node scripts/doppler-synk/sjekk-register.mjs doppler-synk-framtid.json
   tree-gronn:
     name: tree-gronn.yml gjenbruker bare bevist grønt og kjører alt ved tvil
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -44,7 +44,7 @@ jobs:
       - run: bash tests/tree-gronn.test.sh
   concurrency-vakt:
     name: gjenbrukbare PR-workflows har eget concurrency-prefiks og avbryter bare på PR
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -53,7 +53,7 @@ jobs:
       - run: bash tests/concurrency.test.sh
   runner-vakt:
     name: fork når aldri egne runnere, og feilet runner-valg gir ikke hoppet sjekk
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -62,7 +62,7 @@ jobs:
       - run: bash tests/runner-vakt.test.sh
   lint-gate-typecheck:
     name: lint-gate typecheck-command tåler env-prefiks, og ingen template injection i run-blokker
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -71,6 +71,7 @@ jobs:
       - run: bash tests/lint-gate-typecheck.test.sh
   claude-code-install:
     name: sentry-agent installerer Claude Code med låst sha256, ikke curl | bash
+    # Må på GitHub: tester installasjonen av Claude Code på samme runnertype som sentry-agent bruker (FRA-2460).
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -81,7 +82,7 @@ jobs:
       - run: bash tests/claude-code-install.test.sh kjor
   csp-sjekk:
     name: csp-sjekk gir riktige advarsler og aldri exit ≠ 0
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -98,7 +99,7 @@ jobs:
       ci-ref: ${{ github.event.pull_request.head.sha }}
   codex-review:
     name: codex-review.yml validerer og poster bare trygge funn
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -107,7 +108,7 @@ jobs:
       - run: python3 tests/codex-review.test.py
   sentry-agent:
     name: sentry-agent-scriptene (port, triage, testbevis)
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -123,6 +124,7 @@ jobs:
       - run: bash tests/sentry-agent-testbevis.test.sh
   safe-chain:
     name: Aikido Safe Chain blokkerer malware ved install (lint-gate, sentry-agent)
+    # Må på GitHub: legger malware-shims i PATH og installerer et testpakke-malware, så det skal ikke skje på en persistent runner (FRA-2460).
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

@@ -25,6 +25,7 @@ jobs:
       github.event.pull_request.user.login == 'renovate[bot]' &&
       (contains(github.event.pull_request.labels.*.name, 'major') ||
        contains(github.event.pull_request.labels.*.name, 'security'))
+    # Sikkerhetsport: kjører bare for renovate-PR-er (tredjepartsinnhold) og skriver til Linear, så engangsrunner (FRA-2460).
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:

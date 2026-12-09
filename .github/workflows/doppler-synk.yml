@@ -94,6 +94,7 @@ jobs:
   synk:
     name: Doppler-synk
     # GitHub-hostet med vilje: ci-workflows er offentlig (gratis minutter), og egne runnere er stengt for offentlige repoer.
+    # Sikkerhetsport: engangsrunner, så en tidligere jobb på persistent runner ikke kan påvirke resultatet (FRA-2460).
     runs-on: ubuntu-latest
     # Motoren har eget totalbudsjett på 15 min for å starte nye mål; resten er margin for siste mål og varsling.
     timeout-minutes: 25

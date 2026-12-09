@@ -50,6 +50,7 @@ permissions:
 jobs:
   review:
     name: Claude-review (rådgivende)
+    # Sikkerhetsport: engangsrunner, så en tidligere jobb på persistent runner ikke kan påvirke resultatet (FRA-2460).
     runs-on: ubuntu-latest
     timeout-minutes: 15
     if: >-
