@@ -18,7 +18,11 @@ rydd_stack() {
   [ -z "$vol" ] || printf "%s\n" "$vol" | xargs docker volume rm -f || true
 }
 rydd_stack "$SB_PROJECT_ID"
-# Alle andre stacker med jobbens prefiks (<repo>-<run_id>-<attempt>-<runner>-) er rester av mislykkede forsøk i samme jobb.
+# CLI-en kutter project_id til 40 tegn i label og navn (FRA-2463). En eldre start-action laget lengre id-er, så rydd også
+# label-verdien kuttet til 40 tegn. For id-er på høyst 40 tegn er dette en no-op.
+kort="${SB_PROJECT_ID:0:40}"
+[ "$kort" = "$SB_PROJECT_ID" ] || rydd_stack "$kort"
+# Alle andre stacker med jobbens prefiks (<repo>-<run_id>-<attempt>-) er rester av mislykkede forsøk i samme jobb.
 prefiks="${SB_PROJECT_PREFIKS:-}"
 if [ -n "$prefiks" ]; then
   etikett='{{.Label "com.supabase.cli.project"}}'

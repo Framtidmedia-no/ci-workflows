@@ -169,13 +169,16 @@ jobs:
             [ -z "$vol" ] || printf "%s\n" "$vol" | xargs docker volume rm -f || true
           }
           # Unikt prosjekt-id: containere, nettverk og volumer får id-en i navnet, så to kjøringer deler aldri noe.
-          # FORMAT (runner-hooken på serverne matcher på det, endre ikke uten å endre hooken):
-          #   <repo>-<run_id>-<attempt>-<runner>-<8 hex>
-          # repo = repo-navnet (maks 30 tegn), runner = RUNNER_NAME (maks 40 tegn), begge normalisert til [a-zA-Z0-9_.-] (andre tegn blir «-»).
-          # En persistent runner kjører én jobb om gangen, så alt med `-<runner>-<8 hex>` på slutten tilhører en jobb som er ferdig eller døde.
-          repo="${GITHUB_REPOSITORY##*/}"
-          runner="$(printf '%s' "${RUNNER_NAME:-lokal}" | tr -c 'a-zA-Z0-9_.-' '-' | cut -c1-40)"
-          prefiks="$(printf '%s' "$repo" | tr -c 'a-zA-Z0-9_.-' '-' | cut -c1-30)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${runner}-"
+          # FORMAT: <repo>-<run_id>-<attempt>-<8 hex>, HØYST 40 tegn. Supabase CLI kutter project_id til 40 tegn i label
+          # (com.supabase.cli.project) og navn; en lengre id gir en label som stopp ikke finner, og stacken blir liggende (FRA-2463).
+          # repo = repo-navnet normalisert til [a-zA-Z0-9_.-] (andre tegn blir «-»), starter med bokstav og kuttes så hele id-en får plass.
+          # Runner-navnet er ikke med: det tar plassen til repo-delen, og run_id + attempt + 8 hex er unikt per jobb.
+          repo="$(printf '%s' "${GITHUB_REPOSITORY##*/}" | tr -c 'a-zA-Z0-9_.-' '-')"
+          case "$repo" in [a-zA-Z]*) ;; *) repo="r$repo" ;; esac
+          hale="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-"
+          rom=$((40 - 8 - ${#hale} - 1))
+          [ "$rom" -ge 1 ] || rom=1
+          prefiks="$(printf '%s' "$repo" | cut -c1-"$rom")-${hale}"
           id="${prefiks}$(printf '%04x%04x' "$RANDOM" "$RANDOM")"
           orig="${RUNNER_TEMP:-/tmp}/config.orig.${GITHUB_RUN_ID}.$$.toml"
           cp "$cfg" "$orig"
@@ -345,7 +348,11 @@ jobs:
             [ -z "$vol" ] || printf "%s\n" "$vol" | xargs docker volume rm -f || true
           }
           rydd_stack "$SB_PROJECT_ID"
-          # Alle andre stacker med jobbens prefiks (<repo>-<run_id>-<attempt>-<runner>-) er rester av mislykkede forsøk i samme jobb.
+          # CLI-en kutter project_id til 40 tegn i label og navn (FRA-2463). En eldre start-action laget lengre id-er, så rydd også
+          # label-verdien kuttet til 40 tegn. For id-er på høyst 40 tegn er dette en no-op.
+          kort="${SB_PROJECT_ID:0:40}"
+          [ "$kort" = "$SB_PROJECT_ID" ] || rydd_stack "$kort"
+          # Alle andre stacker med jobbens prefiks (<repo>-<run_id>-<attempt>-) er rester av mislykkede forsøk i samme jobb.
           prefiks="${SB_PROJECT_PREFIKS:-}"
           if [ -n "$prefiks" ]; then
             etikett='{{.Label "com.supabase.cli.project"}}'

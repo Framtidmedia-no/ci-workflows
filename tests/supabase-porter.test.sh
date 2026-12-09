@@ -67,7 +67,7 @@ cat > "$TMP/bin/docker" <<'FAKE'
 echo "docker $*" >> "$LOGG"
 case "$*" in
   *--format*) printf '%s' "${FAKE_ETIKETTER:-}" ;;
-  "ps -aq"*) echo "c1"; echo "c2" ;;
+  "ps -aq"*) if [ -z "${FAKE_KUN_LABEL:-}" ] || [ "${4#label=com.supabase.cli.project=}" = "$FAKE_KUN_LABEL" ]; then echo "c1"; echo "c2"; fi ;;
   "network ls"*) echo "n1" ;;
   "volume ls"*) echo "v1" ;;
 esac
@@ -83,7 +83,7 @@ kjor_start() { # $1 = prosjekt, $2 = antall feil før start lykkes
   : > "$TMP/gh_utdata"
   ( cd "$TMP/$1" && PATH="$TMP/bin:$PATH" LOGG="$TMP/logg" TMP_TELLER="$TMP/teller" FEIL_FOR_START="${2:-0}" GITHUB_OUTPUT="$TMP/gh_utdata" \
     SB_EKSKLUDER="${EKSKLUDER-studio,imgproxy,vector,edge-runtime,logflare,supavisor,mailpit,postgres-meta}" SB_FORSOK="${FORSOK:-3}" \
-    GITHUB_REPOSITORY="Framtidmedia-no/Norbruk" RUNNER_NAME="${RUNNER:-framtid-ci-2-e1}" GITHUB_RUN_ID=123 GITHUB_RUN_ATTEMPT=2 GITHUB_ENV="$TMP/gh_env" RUNNER_TEMP="$TMP" \
+    GITHUB_REPOSITORY="${REPO:-Framtidmedia-no/Norbruk}" RUNNER_NAME="${RUNNER:-framtid-ci-2-e1}" GITHUB_RUN_ID="${RUNID:-123}" GITHUB_RUN_ATTEMPT="${ATT:-2}" GITHUB_ENV="$TMP/gh_env" RUNNER_TEMP="$TMP" \
     bash "$TMP/start.sh" ) > "$TMP/ut" 2>&1
 }
 porter() { grep -E '^(port|shadow_port|smtp_port|pop3_port|inspector_port) = ' "$1/supabase/config.toml" | sed -E 's/.* = //'; }
@@ -175,19 +175,28 @@ bestatt "start prøves på nytt (3 forsøk) og rydder mellom forsøkene"
 # --- 5b. hvert mislykket forsøk rydder sin egen stack etter label (containere, nettverk, volumer) FØR neste forsøk (FRA-2463)
 awk '/^supabase start/ {n++} /^docker rm -f -v c1 c2/ {print n}' "$TMP/logg" | tr '\n' ' ' | grep -q '^1 2 $' || feil "mislykket forsøk 1 og 2 skulle fjerne containere etter label før neste forsøk"
 [ "$(grep -c '^docker network rm n1' "$TMP/logg")" = 2 ] && [ "$(grep -c '^docker volume rm -f v1' "$TMP/logg")" = 2 ] || feil "mislykkede forsøk skulle fjerne nettverk og volumer etter label"
-[ "$(grep -c '^docker ps -aq --filter label=com.supabase.cli.project=Norbruk-123-2-framtid-ci-2-e1-' "$TMP/logg")" = 2 ] || feil "label-filteret skulle bruke project_id med runner-navn"
+[ "$(grep -c '^docker ps -aq --filter label=com.supabase.cli.project=Norbruk-123-2-' "$TMP/logg")" = 2 ] || feil "label-filteret skulle bruke jobbens project_id"
 bestatt "mislykket forsøk rydder egne containere, nettverk og volumer etter label før neste forsøk"
 
-# --- 5c. project_id inneholder runner-navnet (formatet runner-hooken matcher på): <repo>-<run_id>-<attempt>-<runner>-<8 hex>
+# --- 5c. project_id: <repo>-<run_id>-<attempt>-<8 hex>, aldri over 40 tegn (CLI kutter project_id til 40 i label/navn, FRA-2463)
 kjor_start a
 id="$(sed -n 's/^SB_PROJECT_ID=//p' "$TMP/gh_env")"
-printf '%s' "$id" | grep -qE '^Norbruk-123-2-framtid-ci-2-e1-[0-9a-f]{8}$' || feil "project_id har ikke formatet <repo>-<run>-<attempt>-<runner>-<8 hex>: $id"
-[ "$(sed -n 's/^SB_PROJECT_PREFIKS=//p' "$TMP/gh_env")" = "Norbruk-123-2-framtid-ci-2-e1-" ] || feil "SB_PROJECT_PREFIKS mangler eller er feil"
-RUNNER="Hosted Agent #7" kjor_start a
-printf '%s' "$(sed -n 's/^SB_PROJECT_ID=//p' "$TMP/gh_env")" | grep -qE '^Norbruk-123-2-Hosted-Agent--7-[0-9a-f]{8}$' || feil "runner-navnet ble ikke normalisert til gyldige tegn"
+printf '%s' "$id" | grep -qE '^Norbruk-123-2-[0-9a-f]{8}$' || feil "project_id har ikke formatet <repo>-<run>-<attempt>-<8 hex>: $id"
+[ "$(sed -n 's/^SB_PROJECT_PREFIKS=//p' "$TMP/gh_env")" = "Norbruk-123-2-" ] || feil "SB_PROJECT_PREFIKS mangler eller er feil"
+REPO=Framtidmedia-no/framtidmedia-no-mobile-dashboard RUNID=48194258855 ATT=10 kjor_start a
+id="$(sed -n 's/^SB_PROJECT_ID=//p' "$TMP/gh_env")"
+[ "${#id}" -le 40 ] || feil "project_id over 40 tegn (${#id}): $id"
+printf '%s' "$id" | grep -qE '^f[A-Za-z0-9_.-]*-48194258855-10-[0-9a-f]{8}$' || feil "langt reponavn: feil format på $id"
+[ "$(sed -n 's/^SB_PROJECT_PREFIKS=//p' "$TMP/gh_env")" = "${id%????????}" ] || feil "prefiks er ikke id uten hex-suffiks"
+REPO="Framtidmedia-no/Espeland-Dashboard-med-svaert-langt-navn" RUNID=48194258855 ATT=1 kjor_start a
+id="$(sed -n 's/^SB_PROJECT_ID=//p' "$TMP/gh_env")"
+[ "${#id}" -le 40 ] || feil "project_id over 40 tegn (${#id}): $id"
+REPO="x/_9 tall&navn" kjor_start a
+id="$(sed -n 's/^SB_PROJECT_ID=//p' "$TMP/gh_env")"
+printf '%s' "$id" | grep -qE '^[A-Za-z][A-Za-z0-9_.-]*$' || feil "project_id skal starte med bokstav og bare ha gyldige tegn: $id"
 ( unset RUNNER_NAME; cd "$TMP/a" && PATH="$TMP/bin:$PATH" LOGG="$TMP/logg" TMP_TELLER="$TMP/teller" GITHUB_OUTPUT="$TMP/gh_utdata" SB_EKSKLUDER= SB_FORSOK=1 GITHUB_REPOSITORY=x/Norbruk GITHUB_RUN_ID=5 GITHUB_RUN_ATTEMPT=1 GITHUB_ENV="$TMP/gh_env" RUNNER_TEMP="$TMP" bash "$TMP/start.sh" ) > /dev/null 2>&1
-grep -qE '^SB_PROJECT_ID=Norbruk-5-1-lokal-[0-9a-f]{8}$' "$TMP/gh_env" || feil "uten RUNNER_NAME skulle runner-delen være «lokal»"
-bestatt "project_id inneholder runner-navnet (normalisert), prefiks eksponert som SB_PROJECT_PREFIKS"
+grep -qE '^SB_PROJECT_ID=Norbruk-5-1-[0-9a-f]{8}$' "$TMP/gh_env" || feil "uten RUNNER_NAME skulle id-en fortsatt ha formatet"
+bestatt "project_id er høyst 40 tegn, starter med bokstav, har gyldige tegn og prefiks eksponeres som SB_PROJECT_PREFIKS"
 
 # --- 6. start feiler alltid: jobben feiler
 kjor_start c 9 && feil "start skulle feilet etter 3 forsøk"
@@ -345,7 +354,17 @@ done
 ! grep -q 'Annen-999' "$TMP/logg" || feil "stopp rørte en annen jobbs stack"
 grep -q "^supabase stop --no-backup --project-id $SB_PROJECT_ID\$" "$TMP/logg" || feil "stopp rydder ikke SB_PROJECT_ID"
 unset SB_PROJECT_PREFIKS
-bestatt "stopp rydder alle forsøk med jobbens prefiks (runner + kjøring), aldri andres stacker"
+bestatt "stopp rydder alle forsøk med jobbens prefiks (kjøring), aldri andres stacker"
+
+# --- 8b2. stack fra en eldre start-action: id over 40 tegn, men CLI-en merket den med de første 40 (FRA-2463)
+lang="Espeland-Dashboard-48194258855-1-2511914-4f27"
+[ "${#lang}" -gt 40 ] || feil "testoppsett: id-en skulle være over 40 tegn"
+: > "$TMP/logg"
+( cd "$TMP/a" && PATH="$TMP/bin:$PATH" LOGG="$TMP/logg" FAKE_KUN_LABEL="${lang:0:40}" SB_PROJECT_ID="$lang" bash "$TMP/rydd.sh" ) > "$TMP/ut" 2>&1 || { cat "$TMP/ut" >&2; feil "rydd feilet"; }
+grep -q "^docker ps -aq --filter label=com.supabase.cli.project=${lang:0:40}\$" "$TMP/logg" || feil "stopp ryddet ikke label kuttet til 40 tegn"
+grep -q '^docker rm -f -v c1 c2' "$TMP/logg" || feil "stack med kuttet label ble ikke fjernet"
+grep -q '^docker network rm n1' "$TMP/logg" && grep -q '^docker volume rm -f v1' "$TMP/logg" || feil "nettverk/volum med kuttet label ble ikke fjernet"
+bestatt "stopp rydder også stack med label kuttet til 40 tegn"
 
 # --- 8c. felles ryddefunksjon: identisk i start.sh og stopp.sh
 fn() { awk '/^rydd_stack\(\) \{/ {f=1} f {print} f && /^\}/ {exit}' "$1"; }
