@@ -7,14 +7,33 @@ cfg=supabase/config.toml
 forsok_maks="${SB_FORSOK:-3}"
 case "$forsok_maks" in ''|*[!0-9]*) echo "::error::forsok må være et positivt heltall"; exit 1 ;; esac
 [ "$forsok_maks" -ge 1 ] || { echo "::error::forsok må være minst 1"; exit 1; }
+rydd_stack() {
+  # Felles opprydding for én stack (FRA-2463), identisk i start.sh og stopp.sh: CLI-stopp, deretter alt med label
+  # com.supabase.cli.project=<id> (containere, nettverk, volumer). Aldri docker prune på den delte daemonen.
+  local id="$1" merke ids nett vol
+  supabase stop --no-backup --project-id "$id" || true
+  merke="com.supabase.cli.project=$id"
+  ids="$(docker ps -aq --filter "label=$merke" || true)"
+  [ -z "$ids" ] || printf "%s\n" "$ids" | xargs docker rm -f -v || true
+  nett="$(docker network ls -q --filter "label=$merke" || true)"
+  [ -z "$nett" ] || printf "%s\n" "$nett" | xargs docker network rm || true
+  vol="$(docker volume ls -q --filter "label=$merke" || true)"
+  [ -z "$vol" ] || printf "%s\n" "$vol" | xargs docker volume rm -f || true
+}
 # Unikt prosjekt-id: containere, nettverk og volumer får id-en i navnet, så to kjøringer deler aldri noe.
+# FORMAT (runner-hooken på serverne matcher på det, endre ikke uten å endre hooken):
+#   <repo>-<run_id>-<attempt>-<runner>-<8 hex>
+# repo = repo-navnet (maks 30 tegn), runner = RUNNER_NAME (maks 40 tegn), begge normalisert til [a-zA-Z0-9_.-] (andre tegn blir «-»).
+# En persistent runner kjører én jobb om gangen, så alt med `-<runner>-<8 hex>` på slutten tilhører en jobb som er ferdig eller døde.
 repo="${GITHUB_REPOSITORY##*/}"
-id="$(printf '%s' "$repo" | tr -c 'a-zA-Z0-9_.-' '-' | cut -c1-40)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$$-$(printf '%04x' $RANDOM)"
+runner="$(printf '%s' "${RUNNER_NAME:-lokal}" | tr -c 'a-zA-Z0-9_.-' '-' | cut -c1-40)"
+prefiks="$(printf '%s' "$repo" | tr -c 'a-zA-Z0-9_.-' '-' | cut -c1-30)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${runner}-"
+id="${prefiks}$(printf '%04x%04x' "$RANDOM" "$RANDOM")"
 orig="${RUNNER_TEMP:-/tmp}/config.orig.${GITHUB_RUN_ID}.$$.toml"
 cp "$cfg" "$orig"
 original_id="$(sed -n 's/^[[:space:]]*project_id[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$orig" | head -1)"
 # Settes FØR start, så opprydding finner prosjektet også når start feiler halvveis.
-{ echo "SB_PROJECT_ID=$id"; echo "SB_CONFIG_ORIG=$orig"; echo "SB_CONFIG=$PWD/$cfg"; } >> "$GITHUB_ENV"
+{ echo "SB_PROJECT_ID=$id"; echo "SB_PROJECT_PREFIKS=$prefiks"; echo "SB_CONFIG_ORIG=$orig"; echo "SB_CONFIG=$PWD/$cfg"; } >> "$GITHUB_ENV"
 # Seksjonen for e-postinnboksen heter [inbucket] i CLI 2.x og [local_smtp] fra 3.x (3.x avviser [inbucket]).
 major="$(supabase --version 2>/dev/null | grep -oE '^[0-9]+' | head -1 || true)"
 mailsek=local_smtp
@@ -95,8 +114,9 @@ for forsok in $(seq 1 "$forsok_maks"); do
   else
     if supabase start; then startet=1; break; fi
   fi
-  # Mest sannsynlig portkollisjon i vinduet mellom sjekk og binding. Rydd egne rester og prøv med nye porter.
-  supabase stop --no-backup --project-id "$id" || true
+  # Mest sannsynlig portkollisjon i vinduet mellom sjekk og binding. Rydd egne rester (også halvstartede stacker
+  # som `supabase stop` ikke tar) etter label, og prøv med nye porter.
+  rydd_stack "$id"
 done
 if [ "$startet" != 1 ]; then
   echo "::error::supabase start feilet etter $forsok_maks forsøk"

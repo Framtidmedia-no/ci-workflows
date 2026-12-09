@@ -65,10 +65,11 @@ FAKE
 cat > "$TMP/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 echo "docker $*" >> "$LOGG"
-case "$1 $2" in
-  "ps -aq") echo "c1"; echo "c2" ;;
-  "network ls") echo "n1" ;;
-  "volume ls") echo "v1" ;;
+case "$*" in
+  *--format*) printf '%s' "${FAKE_ETIKETTER:-}" ;;
+  "ps -aq"*) echo "c1"; echo "c2" ;;
+  "network ls"*) echo "n1" ;;
+  "volume ls"*) echo "v1" ;;
 esac
 exit 0
 FAKE
@@ -82,7 +83,7 @@ kjor_start() { # $1 = prosjekt, $2 = antall feil før start lykkes
   : > "$TMP/gh_utdata"
   ( cd "$TMP/$1" && PATH="$TMP/bin:$PATH" LOGG="$TMP/logg" TMP_TELLER="$TMP/teller" FEIL_FOR_START="${2:-0}" GITHUB_OUTPUT="$TMP/gh_utdata" \
     SB_EKSKLUDER="${EKSKLUDER-studio,imgproxy,vector,edge-runtime,logflare,supavisor,mailpit,postgres-meta}" SB_FORSOK="${FORSOK:-3}" \
-    GITHUB_REPOSITORY="Framtidmedia-no/Norbruk" GITHUB_RUN_ID=123 GITHUB_RUN_ATTEMPT=2 GITHUB_ENV="$TMP/gh_env" RUNNER_TEMP="$TMP" \
+    GITHUB_REPOSITORY="Framtidmedia-no/Norbruk" RUNNER_NAME="${RUNNER:-framtid-ci-2-e1}" GITHUB_RUN_ID=123 GITHUB_RUN_ATTEMPT=2 GITHUB_ENV="$TMP/gh_env" RUNNER_TEMP="$TMP" \
     bash "$TMP/start.sh" ) > "$TMP/ut" 2>&1
 }
 porter() { grep -E '^(port|shadow_port|smtp_port|pop3_port|inspector_port) = ' "$1/supabase/config.toml" | sed -E 's/.* = //'; }
@@ -170,6 +171,23 @@ kjor_start c 2 || { cat "$TMP/ut" >&2; feil "start skulle lykkes på forsøk 3";
 [ "$(grep -c '^supabase start' "$TMP/logg")" = 3 ] || feil "forventet 3 start-forsøk"
 [ "$(grep -c '^supabase stop --no-backup --project-id Norbruk-123-2-' "$TMP/logg")" = 2 ] || feil "forventet stopp etter hvert mislykket forsøk"
 bestatt "start prøves på nytt (3 forsøk) og rydder mellom forsøkene"
+
+# --- 5b. hvert mislykket forsøk rydder sin egen stack etter label (containere, nettverk, volumer) FØR neste forsøk (FRA-2463)
+awk '/^supabase start/ {n++} /^docker rm -f -v c1 c2/ {print n}' "$TMP/logg" | tr '\n' ' ' | grep -q '^1 2 $' || feil "mislykket forsøk 1 og 2 skulle fjerne containere etter label før neste forsøk"
+[ "$(grep -c '^docker network rm n1' "$TMP/logg")" = 2 ] && [ "$(grep -c '^docker volume rm -f v1' "$TMP/logg")" = 2 ] || feil "mislykkede forsøk skulle fjerne nettverk og volumer etter label"
+[ "$(grep -c '^docker ps -aq --filter label=com.supabase.cli.project=Norbruk-123-2-framtid-ci-2-e1-' "$TMP/logg")" = 2 ] || feil "label-filteret skulle bruke project_id med runner-navn"
+bestatt "mislykket forsøk rydder egne containere, nettverk og volumer etter label før neste forsøk"
+
+# --- 5c. project_id inneholder runner-navnet (formatet runner-hooken matcher på): <repo>-<run_id>-<attempt>-<runner>-<8 hex>
+kjor_start a
+id="$(sed -n 's/^SB_PROJECT_ID=//p' "$TMP/gh_env")"
+printf '%s' "$id" | grep -qE '^Norbruk-123-2-framtid-ci-2-e1-[0-9a-f]{8}$' || feil "project_id har ikke formatet <repo>-<run>-<attempt>-<runner>-<8 hex>: $id"
+[ "$(sed -n 's/^SB_PROJECT_PREFIKS=//p' "$TMP/gh_env")" = "Norbruk-123-2-framtid-ci-2-e1-" ] || feil "SB_PROJECT_PREFIKS mangler eller er feil"
+RUNNER="Hosted Agent #7" kjor_start a
+printf '%s' "$(sed -n 's/^SB_PROJECT_ID=//p' "$TMP/gh_env")" | grep -qE '^Norbruk-123-2-Hosted-Agent--7-[0-9a-f]{8}$' || feil "runner-navnet ble ikke normalisert til gyldige tegn"
+( unset RUNNER_NAME; cd "$TMP/a" && PATH="$TMP/bin:$PATH" LOGG="$TMP/logg" TMP_TELLER="$TMP/teller" GITHUB_OUTPUT="$TMP/gh_utdata" SB_EKSKLUDER= SB_FORSOK=1 GITHUB_REPOSITORY=x/Norbruk GITHUB_RUN_ID=5 GITHUB_RUN_ATTEMPT=1 GITHUB_ENV="$TMP/gh_env" RUNNER_TEMP="$TMP" bash "$TMP/start.sh" ) > /dev/null 2>&1
+grep -qE '^SB_PROJECT_ID=Norbruk-5-1-lokal-[0-9a-f]{8}$' "$TMP/gh_env" || feil "uten RUNNER_NAME skulle runner-delen være «lokal»"
+bestatt "project_id inneholder runner-navnet (normalisert), prefiks eksponert som SB_PROJECT_PREFIKS"
 
 # --- 6. start feiler alltid: jobben feiler
 kjor_start c 9 && feil "start skulle feilet etter 3 forsøk"
@@ -305,6 +323,34 @@ grep -q '^docker network rm n1' "$TMP/logg" || feil "nettverk ble ikke fjernet"
 grep -q '^docker volume rm -f v1' "$TMP/logg" || feil "volum ble ikke fjernet"
 cmp -s "$TMP/a-for.toml" "$TMP/a/supabase/config.toml" || feil "config.toml ble ikke gjenopprettet"
 bestatt "rydd fjerner bare egen id (label), aldri prune, og gjenoppretter config.toml"
+
+# --- 8b. stopp rydder ALLE stacker fra denne jobben (alle forsøk), men ikke andres (FRA-2463)
+kjor_start a
+SB_PROJECT_ID="$(sed -n 's/^SB_PROJECT_ID=//p' "$TMP/gh_env")"; SB_PROJECT_PREFIKS="$(sed -n 's/^SB_PROJECT_PREFIKS=//p' "$TMP/gh_env")"
+SB_CONFIG_ORIG="$(sed -n 's/^SB_CONFIG_ORIG=//p' "$TMP/gh_env")"; SB_CONFIG="$(sed -n 's/^SB_CONFIG=//p' "$TMP/gh_env")"
+export SB_PROJECT_ID SB_PROJECT_PREFIKS SB_CONFIG_ORIG SB_CONFIG
+: > "$TMP/logg"
+export FAKE_ETIKETTER="${SB_PROJECT_PREFIKS}aaaaaaaa
+${SB_PROJECT_PREFIKS}bbbbbbbb
+${SB_PROJECT_PREFIKS}aaaaaaaa
+Annen-999-1-framtid-ci-2-e1-cccccccc
+"
+( cd "$TMP/a" && PATH="$TMP/bin:$PATH" LOGG="$TMP/logg" bash "$TMP/rydd.sh" ) > "$TMP/ut" 2>&1 || { cat "$TMP/ut" >&2; feil "rydd feilet"; }
+unset FAKE_ETIKETTER
+for x in aaaaaaaa bbbbbbbb; do
+  grep -q "^supabase stop --no-backup --project-id ${SB_PROJECT_PREFIKS}$x\$" "$TMP/logg" || feil "stopp rydder ikke forsøk-id $x"
+  grep -q "label=com.supabase.cli.project=${SB_PROJECT_PREFIKS}$x" "$TMP/logg" || feil "stopp bruker ikke label for $x"
+done
+[ "$(grep -c "^supabase stop --no-backup --project-id ${SB_PROJECT_PREFIKS}aaaaaaaa\$" "$TMP/logg")" = 1 ] || feil "samme id ryddet flere ganger"
+! grep -q 'Annen-999' "$TMP/logg" || feil "stopp rørte en annen jobbs stack"
+grep -q "^supabase stop --no-backup --project-id $SB_PROJECT_ID\$" "$TMP/logg" || feil "stopp rydder ikke SB_PROJECT_ID"
+unset SB_PROJECT_PREFIKS
+bestatt "stopp rydder alle forsøk med jobbens prefiks (runner + kjøring), aldri andres stacker"
+
+# --- 8c. felles ryddefunksjon: identisk i start.sh og stopp.sh
+fn() { awk '/^rydd_stack\(\) \{/ {f=1} f {print} f && /^\}/ {exit}' "$1"; }
+[ -n "$(fn "$S_START")" ] && [ "$(fn "$S_START")" = "$(fn "$S_STOPP")" ] || feil "rydd_stack() mangler eller er ulik i start.sh og stopp.sh"
+bestatt "rydd_stack() er identisk i start.sh og stopp.sh"
 
 # --- 9. rydd uten start: hopper over
 ( unset SB_PROJECT_ID SB_CONFIG_ORIG SB_CONFIG; cd "$TMP/a" && PATH="$TMP/bin:$PATH" LOGG="$TMP/logg" bash "$TMP/rydd.sh" ) > "$TMP/ut" 2>&1 || feil "rydd uten start skulle gå greit"
