@@ -25,7 +25,7 @@
   "hjemmesentral": { "repo": "Gange-Rolv-AS/hjemmesentral", "agent": false, "automerge": false, "test": null, "ci_trygg": false, "merknad": "Gange-Rolv: ingen Anthropic-behandling (Franks beslutning 19.11.2026). Før: Ligger i Gange-Rolv-AS: holdes utenfor" },
   "infoskjerm": { "repo": null, "agent": false, "automerge": false, "test": null, "ci_trygg": false, "merknad": "Repoet er arkivert (Framtidmedia-no/infoskjerm)" },
   "matkasse": { "repo": null, "agent": false, "automerge": false, "test": null, "ci_trygg": false, "merknad": "Repoet er arkivert (Gange-Rolv-AS/Matkasse)" },
-  "mobile-drift": { "repo": "Framtidmedia-no/Mobile-Drift", "agent": true, "automerge": true, "test": "pnpm vitest run", "ci_trygg": false },
+  "mobile-drift": { "repo": "Framtidmedia-no/Mobile-Drift", "agent": true, "automerge": true, "test": "pnpm vitest run", "ci_trygg": true },
   "mobile-skrim-bilpleie": { "repo": null, "agent": false, "automerge": false, "test": null, "ci_trygg": false, "merknad": "Repoet er arkivert (Framtidmedia-no/Mobile-Skrim-Bilpleie)" },
   "myrvoll-lunde-it-drift": { "repo": "Framtid-Tech-Helge/myrvoll-lunde-it-drift", "agent": false, "automerge": false, "test": null, "ci_trygg": false, "merknad": "Utenfor til eierforholdet er avklart (lå tidligere i Gange-Rolv-AS)" },
   "publify": { "repo": "Framtidmedia-no/publify", "agent": true, "automerge": true, "test": "pnpm vitest run", "ci_trygg": true },
