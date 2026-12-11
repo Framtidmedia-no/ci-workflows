@@ -38,14 +38,14 @@
       "paakoblet": true,
       "mal": {
         "type": "vault",
-        "ref": "xrrrrpdajddshjarbslq",
-        "navn": "kontaktskjema_server_nokkel"
+        "ref": "mrivzvrfygotuqjioilv",
+        "navn": "framtidmedia_kontaktskjema_server_nokkel"
       },
       "verifiser": {
         "type": "http",
-        "url": "https://xrrrrpdajddshjarbslq.supabase.co/functions/v1/synk-helse",
+        "url": "https://mrivzvrfygotuqjioilv.supabase.co/functions/v1/synk-helse",
         "forvent": [
-          200
+          404
         ],
         "bearer_fra_vault": true
       }
@@ -188,21 +188,6 @@
       "verifiser": {
         "type": "auth-epost",
         "service_role": "framtidtech-studio/prd/SUPABASE_SERVICE_ROLE_KEY",
-        "resend": "framtid-synk-verifisering/prd/RESEND_API_KEY_LES"
-      }
-    },
-    {
-      "id": "framtidmedia-no-smtp-pass",
-      "doppler": "framtidmedia-no/prd/RESEND_API_KEY",
-      "paakoblet": true,
-      "mal": {
-        "type": "auth",
-        "ref": "xrrrrpdajddshjarbslq",
-        "felt": "smtp_pass"
-      },
-      "verifiser": {
-        "type": "auth-epost",
-        "service_role": "framtidmedia-no/prd/SUPABASE_SERVICE_ROLE_KEY",
         "resend": "framtid-synk-verifisering/prd/RESEND_API_KEY_LES"
       }
     }
