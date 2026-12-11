@@ -11,7 +11,6 @@
     "framtidmediatech",
     "framtidtech-studio",
     "framtidmedia-no",
-    "framtidtech-innhold",
     "framtid-synk-verifisering"
   ],
   "mal": [
@@ -204,21 +203,6 @@
       "verifiser": {
         "type": "auth-epost",
         "service_role": "framtidmedia-no/prd/SUPABASE_SERVICE_ROLE_KEY",
-        "resend": "framtid-synk-verifisering/prd/RESEND_API_KEY_LES"
-      }
-    },
-    {
-      "id": "framtidtech-innhold-smtp-pass",
-      "doppler": "framtidtech-innhold/prd/RESEND_API_KEY",
-      "paakoblet": true,
-      "mal": {
-        "type": "auth",
-        "ref": "qkmbbzuufcrcykgamoff",
-        "felt": "smtp_pass"
-      },
-      "verifiser": {
-        "type": "auth-epost",
-        "service_role": "framtidtech-innhold/prd/SUPABASE_SERVICE_ROLE_KEY",
         "resend": "framtid-synk-verifisering/prd/RESEND_API_KEY_LES"
       }
     }
