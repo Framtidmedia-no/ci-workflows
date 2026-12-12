@@ -44,21 +44,25 @@ const AUTH_VERIFISERING = { smtp_pass: 'auth-epost', security_captcha_secret: 'c
 // Hvilke mål-typer hver verifisering er lov på.
 const VERIFISERING_MAL = { http: 'vault', 'auth-epost': 'auth', captcha: 'auth' }
 
-// Apper som selv har secreten i miljøet og kan bekrefte den på eget domene (f.eks. /api/synk-helse).
-// Nøkkelen er Doppler-prosjektet secreten hentes fra; bare de eksakte vertene her kan få den som Bearer.
-const APP_VERIFISERINGSVERTER = { 'framtidmedia-no': ['framtidmedia.no'] }
+// Secrets som appen selv har i miljøet og kan bekrefte på eget domene. Hver oppføring binder én
+// eksakt Doppler-ref til én eksakt URL (origin + sti, uten query/fragment): ingen annen secret, config
+// eller rute kan få verdien som Bearer.
+const APP_VERIFISERINGER = [
+  { doppler: 'framtidmedia-no/prd/KONTAKTSKJEMA_DB_NOKKEL', url: 'https://framtidmedia.no/api/synk-helse' },
+]
 
-/** Sant hvis url er https mot en eksakt vert som eier secretens Doppler-prosjekt (standardport, uten brukerinfo). */
+/** Sant hvis url og Doppler-ref sammen er en oppføring i APP_VERIFISERINGER (https, standardport, uten brukerinfo). */
 function erAppUrl(url, dopplerRef) {
-  const prosjekt = typeof dopplerRef === 'string' ? dopplerRef.split('/')[0] : ''
-  const verter = Object.hasOwn(APP_VERIFISERINGSVERTER, prosjekt) ? APP_VERIFISERINGSVERTER[prosjekt] : []
   let u
   try {
     u = new URL(url)
   } catch {
     return false
   }
-  return u.protocol === 'https:' && verter.includes(u.hostname) && u.port === '' && u.username === '' && u.password === ''
+  if (u.protocol !== 'https:' || u.port !== '' || u.username !== '' || u.password !== '' || u.search !== '' || u.hash !== '') {
+    return false
+  }
+  return APP_VERIFISERINGER.some((a) => a.doppler === dopplerRef && a.url === u.origin + u.pathname)
 }
 
 /** Sant hvis url er https mot nøyaktig <ref>.supabase.co (standardport, uten brukerinfo). */
@@ -172,7 +176,7 @@ export function validerRegister(reg, refs) {
       // eller til appen som selv eier secreten (APP_VERIFISERINGSVERTER).
       if (!erTekst(v.url)) feil.push(`${navn}: verifiser.url mangler`)
       else if (!(erTekst(mal?.ref) && erSupabaseUrl(v.url, mal.ref)) && !erAppUrl(v.url, m.doppler)) {
-        feil.push(`${navn}: verifiser.url må være https mot <mal.ref>.supabase.co eller appens eget domene`)
+        feil.push(`${navn}: verifiser.url må være https mot <mal.ref>.supabase.co eller en godkjent appverifisering`)
       }
       if (!Array.isArray(v.forvent) || v.forvent.length === 0 || !v.forvent.every(Number.isInteger)) {
         feil.push(`${navn}: verifiser.forvent må være en liste med statuskoder`)
