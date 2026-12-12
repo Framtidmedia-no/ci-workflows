@@ -119,6 +119,59 @@ test('validerRegister: captcha og auth-epost bare på auth-mål, http bare på v
   assert.ok(r.feil.some((f) => f.includes('http') && f.includes('vault')), r.feil.join('|'))
 })
 
+test('validerRegister: appens eget domene er lov når secreten tilhører appens Doppler-prosjekt', () => {
+  // Framtidmedia.no har selv nøkkelen i miljøet, så /api/synk-helse kan få den som Bearer.
+  const reg = gyldig()
+  reg.doppler_prosjekter = ['framtid-crm', 'framtidmedia-no']
+  reg.mal[0].doppler = 'framtidmedia-no/prd/KONTAKTSKJEMA_DB_NOKKEL'
+  reg.mal[0].verifiser.url = 'https://framtidmedia.no/api/synk-helse'
+  const r = validerRegister(reg, refs)
+  assert.equal(r.ok, true, r.feil.join('|'))
+})
+
+test('validerRegister: appdomenet avvises for andre prosjekter og i forfalskede former', () => {
+  const annet = gyldig()
+  annet.mal[0].verifiser.url = 'https://framtidmedia.no/api/synk-helse'
+  assert.equal(validerRegister(annet, refs).ok, false, 'framtid-crm-secret til framtidmedia.no')
+  for (const url of [
+    'http://framtidmedia.no/api/synk-helse',
+    'https://framtidmedia.no:8443/api/synk-helse',
+    'https://bruker@framtidmedia.no/api/synk-helse',
+    'https://framtidmedia.no.angriper.example/api/synk-helse',
+    'https://angriper.framtidmedia.no/api/synk-helse',
+    'https://framtidmedia.no./api/synk-helse',
+    'https://framtidmedia.no/api/annen-rute',
+    'https://framtidmedia.no/api/synk-helse?x=1',
+    'https://framtidmedia.no/api/synk-helse#x',
+    'https://framtidmedia.no/',
+  ]) {
+    const reg = gyldig()
+    reg.doppler_prosjekter = ['framtid-crm', 'framtidmedia-no']
+    reg.mal[0].doppler = 'framtidmedia-no/prd/KONTAKTSKJEMA_DB_NOKKEL'
+    reg.mal[0].verifiser.url = url
+    const r = validerRegister(reg, refs)
+    assert.equal(r.ok, false, url)
+    assert.ok(r.feil.some((f) => f.includes('verifiser.url')), `${url}: ${r.feil.join('|')}`)
+  }
+})
+
+test('validerRegister: appverifisering gjelder bare den eksakte Doppler-refen', () => {
+  for (const doppler of [
+    'framtidmedia-no/dev/KONTAKTSKJEMA_DB_NOKKEL',
+    'framtidmedia-no/prd/SUPABASE_SERVICE_ROLE_KEY',
+    '__proto__/prd/KONTAKTSKJEMA_DB_NOKKEL',
+    'constructor/prd/KONTAKTSKJEMA_DB_NOKKEL',
+  ]) {
+    const reg = gyldig()
+    reg.doppler_prosjekter = ['framtid-crm', 'framtidmedia-no', '__proto__', 'constructor']
+    reg.mal[0].doppler = doppler
+    reg.mal[0].verifiser.url = 'https://framtidmedia.no/api/synk-helse'
+    const r = validerRegister(reg, refs)
+    assert.equal(r.ok, false, doppler)
+    assert.ok(r.feil.some((f) => f.includes('verifiser.url')), `${doppler}: ${r.feil.join('|')}`)
+  }
+})
+
 test('validerRegister: verifiser.url må være https mot <ref>.supabase.co', () => {
   // Verdien sendes som Bearer: en annen vert ville fått secreten.
   for (const url of [
