@@ -126,21 +126,6 @@
       }
     },
     {
-      "id": "kampanjesystem-smtp-pass",
-      "doppler": "kampanjesystem/prd/RESEND_API_KEY",
-      "paakoblet": true,
-      "mal": {
-        "type": "auth",
-        "ref": "auaewalxnehxbjhsupbc",
-        "felt": "smtp_pass"
-      },
-      "verifiser": {
-        "type": "auth-epost",
-        "service_role": "kampanjesystem/prd/SUPABASE_SERVICE_ROLE_KEY",
-        "resend": "framtid-synk-verifisering/prd/RESEND_API_KEY_LES"
-      }
-    },
-    {
       "id": "mobile-drift-smtp-pass",
       "doppler": "mobile-drift/prd/RESEND_API_KEY",
       "paakoblet": true,
