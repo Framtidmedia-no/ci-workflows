@@ -44,6 +44,23 @@ const AUTH_VERIFISERING = { smtp_pass: 'auth-epost', security_captcha_secret: 'c
 // Hvilke mål-typer hver verifisering er lov på.
 const VERIFISERING_MAL = { http: 'vault', 'auth-epost': 'auth', captcha: 'auth' }
 
+// Apper som selv har secreten i miljøet og kan bekrefte den på eget domene (f.eks. /api/synk-helse).
+// Nøkkelen er Doppler-prosjektet secreten hentes fra; bare de eksakte vertene her kan få den som Bearer.
+const APP_VERIFISERINGSVERTER = { 'framtidmedia-no': ['framtidmedia.no'] }
+
+/** Sant hvis url er https mot en eksakt vert som eier secretens Doppler-prosjekt (standardport, uten brukerinfo). */
+function erAppUrl(url, dopplerRef) {
+  const prosjekt = typeof dopplerRef === 'string' ? dopplerRef.split('/')[0] : ''
+  const verter = Object.hasOwn(APP_VERIFISERINGSVERTER, prosjekt) ? APP_VERIFISERINGSVERTER[prosjekt] : []
+  let u
+  try {
+    u = new URL(url)
+  } catch {
+    return false
+  }
+  return u.protocol === 'https:' && verter.includes(u.hostname) && u.port === '' && u.username === '' && u.password === ''
+}
+
 /** Sant hvis url er https mot nøyaktig <ref>.supabase.co (standardport, uten brukerinfo). */
 function erSupabaseUrl(url, ref) {
   let u
@@ -151,9 +168,12 @@ export function validerRegister(reg, refs) {
       }
     }
     if (v?.type === 'http') {
-      // Verdien kan sendes som Bearer, så kallet må gå til målets eget Supabase-prosjekt.
+      // Verdien kan sendes som Bearer, så kallet må gå til målets eget Supabase-prosjekt
+      // eller til appen som selv eier secreten (APP_VERIFISERINGSVERTER).
       if (!erTekst(v.url)) feil.push(`${navn}: verifiser.url mangler`)
-      else if (!erTekst(mal?.ref) || !erSupabaseUrl(v.url, mal.ref)) feil.push(`${navn}: verifiser.url må være https mot <mal.ref>.supabase.co`)
+      else if (!(erTekst(mal?.ref) && erSupabaseUrl(v.url, mal.ref)) && !erAppUrl(v.url, m.doppler)) {
+        feil.push(`${navn}: verifiser.url må være https mot <mal.ref>.supabase.co eller appens eget domene`)
+      }
       if (!Array.isArray(v.forvent) || v.forvent.length === 0 || !v.forvent.every(Number.isInteger)) {
         feil.push(`${navn}: verifiser.forvent må være en liste med statuskoder`)
       }

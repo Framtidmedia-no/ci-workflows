@@ -43,9 +43,9 @@
       },
       "verifiser": {
         "type": "http",
-        "url": "https://mrivzvrfygotuqjioilv.supabase.co/functions/v1/synk-helse",
+        "url": "https://framtidmedia.no/api/synk-helse",
         "forvent": [
-          404
+          200
         ],
         "bearer_fra_vault": true
       }
