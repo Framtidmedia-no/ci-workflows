@@ -5,7 +5,7 @@
 set -uo pipefail
 RAD="$(cd "$(dirname "$0")/.." && pwd)"
 WFD="$RAD/.github/workflows"
-MED="claude-review codex-review csp-sjekk lint-gate sikkerhet ssrf-drift supabase-test tree-gronn"
+MED="claude-review codex-review csp-sjekk lint-gate runner-vakt sikkerhet ssrf-drift supabase-test tree-gronn"
 UTEN="velg-runner doppler-synk supabase-live-drift sentry-agent sentry-lukk"
 feil=0
 for n in $MED; do

@@ -42,6 +42,15 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tests/tree-gronn.test.sh
+  runner-vakt-hostet:
+    name: runner-vakt.yml feiler på bar hostet runs-on i endrede workflow-filer, men ikke på velg-runner-mønsteret
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: bash tests/runner-vakt-hostet.test.sh
   concurrency-vakt:
     name: gjenbrukbare PR-workflows har eget concurrency-prefiks og avbryter bare på PR
     runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
@@ -71,7 +80,7 @@ jobs:
       - run: bash tests/lint-gate-typecheck.test.sh
   claude-code-install:
     name: sentry-agent installerer Claude Code med låst sha256, ikke curl | bash
-    # Må på GitHub: tester installasjonen av Claude Code på samme runnertype som sentry-agent bruker (FRA-2460).
+    # hostet: Må på GitHub: tester installasjonen av Claude Code på samme runnertype som sentry-agent bruker (FRA-2460).
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -124,7 +133,7 @@ jobs:
       - run: bash tests/sentry-agent-testbevis.test.sh
   safe-chain:
     name: Aikido Safe Chain blokkerer malware ved install (lint-gate, sentry-agent)
-    # Må på GitHub: legger malware-shims i PATH og installerer et testpakke-malware, så det skal ikke skje på en persistent runner (FRA-2460).
+    # hostet: Må på GitHub: legger malware-shims i PATH og installerer et testpakke-malware, så det skal ikke skje på en persistent runner (FRA-2460).
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
