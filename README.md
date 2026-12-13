@@ -515,6 +515,57 @@ Repoer med opt-in beholder én hostet valg-jobb, ellers ville valget stått i de
 
 Selvtest: `bash tests/tree-gronn.test.sh` (falsk `gh`, ingen nettverk) og `selvtest-ci-sparing.yml` (ekte hendelser).
 
+## runner-vakt.yml — ingen bar hostet `runs-on` i endrede workflow-filer (FRA-2580)
+
+Hostede GitHub-minutter er det som koster penger. Org-variabelen `CI_RUNS_ON` (`["self-hosted","framtid-ci"]`, bare private repoer)
+gir egne runnere, men en jobb med `runs-on: ubuntu-latest` ignorerer den og lekker minutter. `runner-vakt.yml` kjører på `pull_request`
+og leser **bare workflow-filer (`.github/workflows/*.yml|yaml`) som PR-en legger til eller endrer** (diff mot base fra PR-API-et).
+Eksisterende filer PR-en ikke rører blokkerer aldri, så vi rydder gradvis. Jobben henter aldri PR-kode: filene hentes som tekst via
+API-et (fra head-repoet, også for fork) og leses av `scripts/runner-vakt/hostet.mjs`.
+
+For hver jobb med `runs-on` gir vakten `::error file=…,line=…` når verdien er en ren hostet etikett (`ubuntu-*`, `windows-*`, `macos-*`,
+også i liste- og blokkform) eller et uttrykk med en slik etikett, og den ikke
+- bruker `needs.<jobb>.outputs.etiketter` (velg-runner), `vars.CI_RUNS_ON` eller `inputs.runs-on`, eller
+- har `# hostet: <grunn>` på samme linje eller linja rett over (grunn er påkrevd).
+
+`'ubuntu-latest'` som fallback inni FRA-2060-vakt-uttrykket er lov, siden uttrykket bruker etikettene. `uses:`-jobber har ingen `runs-on` og
+hoppes over. Selve vakten kjører på egne runnere via velg-runner-mønsteret (se «Egne jobber som bruker `velg-runner` direkte» under
+tree-gronn), med fork-vakt og fallback. Input `runs-on` sender kallerens eget valg videre og hopper over den interne `runner`-jobben.
+
+Riktig måte å skrive en jobb på (lim inn, bytt `<sha>` med en SHA fra ci-workflows):
+
+```yaml
+  runner:
+    uses: Framtidmedia-no/ci-workflows/.github/workflows/velg-runner.yml@<sha>
+    permissions: { actions: read, contents: read }
+  bygg:
+    needs: runner
+    if: ${{ !cancelled() }}
+    runs-on: ${{ (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON(needs.runner.outputs.etiketter || '"ubuntu-latest"') }}
+```
+
+Skal jobben med vilje være hostet (må kjøre utenfor de egne runnerne, eller har hemmeligheter og ubetrodd innhold som ikke skal på
+delte persistente runnere), skriv grunnen:
+
+```yaml
+    # hostet: overvåker de egne runnerne og må kjøre utenfor dem
+    runs-on: ubuntu-latest
+```
+
+Kall (kreves for alle Framtid-repoer via `krav-sikkerhet` i `ci-krav`):
+
+```yaml
+  runner-vakt:
+    uses: Framtidmedia-no/ci-workflows/.github/workflows/runner-vakt.yml@<sha>
+    with:
+      ci-ref: <samme sha>
+    permissions: { actions: read, contents: read, pull-requests: read }
+```
+
+Jobbene i dette repoet som er hostet med vilje har `# hostet:`-grunn. `ci-workflows` er offentlig: der er hostede minutter gratis, og egne
+runnere er stengt for offentlige repoer. De gjenbrukbare workflowene `claude-review`, `codex-review` og `doppler-synk` er hostet med vilje
+fordi de bruker hemmeligheter og/eller ubetrodd PR-innhold. Selvtest: `bash tests/runner-vakt-hostet.test.sh` (falsk `gh`, ingen nettverk).
+
 ## codex-review.yml — rådgivende AI-review (Gange-Rolv, GR-1733)
 
 Rådgivende review av hver pull request med OpenAI (`openai/codex-action`, SHA-pinnet). Den blokkerer aldri merge og skal ikke

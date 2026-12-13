@@ -185,8 +185,8 @@ for f in "$WFD"/*.yml; do
         case "$linje" in *"$CANON"*) ;; *) continue ;; esac ;;  # egne uttrykk dekkes av sjekkene over
       *"runs-on: ubuntu-"*)
         fast=$((fast+1))
-        sed -n "$((nr>8?nr-8:1)),$((nr-1))p" "$f" | grep -Eq '# (Sikkerhetsport|Må på GitHub):' \
-          || { echo "FEILET: $n:$nr ligger fast på GitHub uten kommentar «# Sikkerhetsport:» eller «# Må på GitHub:»" >&2; exit 1; } ;;
+        sed -n "$((nr>8?nr-8:1)),$((nr-1))p" "$f" | grep -Eq '# (Sikkerhetsport|Må på GitHub|hostet):' \
+          || { echo "FEILET: $n:$nr ligger fast på GitHub uten kommentar «# hostet:», «# Sikkerhetsport:» eller «# Må på GitHub:»" >&2; exit 1; } ;;
     esac
   done < <(grep -nE '^[[:space:]]+runs-on:' "$f")
   [ "$fast" = "$(blir_antall "$n")" ] \
@@ -199,7 +199,7 @@ for n in actionlint.yml selvtest-live-drift.yml selvtest-sikkerhet.yml; do
     || { echo "FEILET: $n mangler vaktgruppen + vars.CI_RUNS_ON" >&2; exit 1; }
   ok=$((ok+1))
 done
-[ "$(grep -cF "$CANON $FRITT" "$WFD/selvtest.yml")" = 9 ] || { echo "FEILET: selvtest.yml skal ha 9 jobber bak vaktgruppen" >&2; exit 1; }
+[ "$(grep -cF "$CANON $FRITT" "$WFD/selvtest.yml")" = 10 ] || { echo "FEILET: selvtest.yml skal ha 10 jobber bak vaktgruppen" >&2; exit 1; }
 [ "$(grep -cF "$CANON $FRITT" "$WFD/selvtest-supabase.yml")" = 1 ] || { echo "FEILET: selvtest-supabase.yml skal ha 1 jobb bak vaktgruppen" >&2; exit 1; }
 echo "  ok: actionlint og selvtester følger vaktgruppen"; ok=$((ok+1))
 

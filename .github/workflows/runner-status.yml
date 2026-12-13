@@ -22,7 +22,7 @@ permissions:
 jobs:
   publiser:
     name: Publiser runner-status
-    # Sikkerhetsport: må kunne kjøre når de egne runnerne er opptatt eller nede, så den kan ikke ligge på dem (FRA-2460).
+    # hostet: Runner-status overvåker de egne runnerne og må kjøre utenfor dem, ellers er statusen borte akkurat når de er opptatt eller nede (FRA-2460).
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:

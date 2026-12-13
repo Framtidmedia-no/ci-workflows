@@ -57,7 +57,7 @@ jobs:
   # Sjekker at outputs og miljøvariabler peker på den kjørende stacken, og at opprydding fjerner alt.
   action-fixture:
     name: start-/stopp-actionene gir riktige outputs og miljøvariabler (grønn fixture)
-    # Må på GitHub: tester start-/stopp-actionene for portsikkerhet på en hostet engangsrunner (FRA-2460).
+    # hostet: Må på GitHub: tester start-/stopp-actionene for portsikkerhet på en hostet engangsrunner (FRA-2460).
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

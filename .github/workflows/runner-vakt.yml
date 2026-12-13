@@ -1,0 +1,105 @@
+# Runner-vakt (FRA-2580): en PR som legger til eller endrer en workflow-fil skal ikke innføre bar hostet `runs-on`.
+#
+# Hostede GitHub-minutter er det som koster penger. Org-variabelen CI_RUNS_ON gir egne runnere (bare private repoer),
+# men en jobb med `runs-on: ubuntu-latest` ignorerer den og lekker minutter. Vakten leser bare workflow-filer som er
+# lagt til eller endret i PR-en (diff mot base, fra PR-API-et), så eksisterende filer PR-en ikke rører blokkerer aldri.
+#
+# Feil (::error med fil og linje) for hver jobb med `runs-on` som er en ren hostet etikett (ubuntu-*, windows-*, macos-*,
+# også i liste) eller et uttrykk med en slik etikett som ikke bruker valget, og som ikke
+#   (a) bruker needs.<jobb>.outputs.etiketter (velg-runner), vars.CI_RUNS_ON eller inputs.runs-on, eller
+#   (b) har `# hostet: <grunn>` på samme linje eller linja over.
+# `uses:`-jobber har ingen `runs-on` og hoppes over. Skriptet: scripts/runner-vakt/hostet.mjs. Selvtest: tests/runner-vakt-hostet.test.sh.
+#
+# Jobben henter aldri PR-kode: filene hentes som tekst via API-et og leses bare av skriptet. Selve vakten kjører på egne
+# runnere via velg-runner-mønsteret (FRA-2460, ingen hostet valg-jobb), med fork-vakt og fallback som i README
+# («Egne jobber som bruker velg-runner direkte»).
+#
+# Kall fra et repo (.github/workflows/runner-vakt.yml), eller via krav-sikkerhet i ci-krav:
+#   name: Runner-vakt
+#   on:
+#     pull_request:
+#   jobs:
+#     runner-vakt:
+#       uses: Framtidmedia-no/ci-workflows/.github/workflows/runner-vakt.yml@<sha>
+#       with:
+#         ci-ref: <samme sha>   # valgfritt, standard main: hvilken versjon av skriptene som kjøres
+#       permissions: { actions: read, contents: read, pull-requests: read }
+name: Runner-vakt
+
+on:
+  workflow_call:
+    inputs:
+      ci-ref:
+        description: Ref i ci-workflows som scripts/runner-vakt hentes fra (bruk samme SHA som i uses)
+        type: string
+        default: main
+      runs-on:
+        description: >-
+          JSON for runs-on fra kallerens egen velg-runner-jobb (needs.runner.outputs.etiketter). Satt: den interne
+          runner-jobben hoppes over. Tom (standard): vakten velger runner selv. FRA-2060-vakten gjelder uansett.
+        type: string
+        default: ''
+
+# Ny push avbryter forrige kjøring på samme PR. Gruppen har eget prefiks, så den aldri kolliderer med kallerens.
+concurrency:
+  group: cw-runner-vakt-${{ github.repository }}-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+
+jobs:
+  # Egne runnere først (kø er standard), GitHub sine bare ved fork, bot og ukjente hendelser. Kallende jobb må ha
+  # `actions: read` for at valget skal virke; uten det blir fallbacken GitHub sine runnere (trygt). Se velg-runner.yml.
+  runner:
+    name: Velg runner
+    if: ${{ inputs.runs-on == '' }}
+    uses: Framtidmedia-no/ci-workflows/.github/workflows/velg-runner.yml@84c45acb691202cf9fb6f419f0d46e8165dab2ae # main 2026-12-13 (FRA-2580)
+
+  vakt:
+    name: Runner-vakt (ingen bar hostet runs-on i endrede workflow-filer)
+    needs: runner
+    # FRA-2060: !cancelled() gjør at et feilet runner-valg gir en kjøring på GitHub (fallback under), ikke en hoppet sjekk.
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(inputs.runs-on || needs.runner.outputs.etiketter || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Framtidmedia-no/ci-workflows
+          ref: ${{ inputs.ci-ref }}
+          path: .ci-workflows-runner-vakt
+          sparse-checkout: scripts/runner-vakt
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Hent endrede workflow-filer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMMER: ${{ github.event.pull_request.number }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          UT: ${{ runner.temp }}/runner-vakt-filer
+        run: bash .ci-workflows-runner-vakt/scripts/runner-vakt/hent-endrede.sh
+      - name: Sjekk runs-on
+        env:
+          UT: ${{ runner.temp }}/runner-vakt-filer
+        run: |
+          cd "$UT"
+          filer=()
+          while IFS= read -r f; do filer+=("$f"); done < .liste
+          node "$GITHUB_WORKSPACE/.ci-workflows-runner-vakt/scripts/runner-vakt/hostet.mjs" ${filer[@]+"${filer[@]}"} | tee "$RUNNER_TEMP/runner-vakt.txt"
+          status=${PIPESTATUS[0]}
+          {
+            echo '### Runner-vakt'
+            echo
+            grep '^runner-vakt:' "$RUNNER_TEMP/runner-vakt.txt" || echo 'runner-vakt: ingen utdata'
+            grep '^::error' "$RUNNER_TEMP/runner-vakt.txt" | sed -E 's/^::error file=([^,]+),line=([0-9]+),[^:]*::/- \1:\2 /' | cut -c1-200 || true
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
