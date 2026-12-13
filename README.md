@@ -520,7 +520,7 @@ Selvtest: `bash tests/tree-gronn.test.sh` (falsk `gh`, ingen nettverk) og `selvt
 Hostede GitHub-minutter er det som koster penger. Org-variabelen `CI_RUNS_ON` (`["self-hosted","framtid-ci"]`, bare private repoer)
 gir egne runnere, men en jobb med `runs-on: ubuntu-latest` ignorerer den og lekker minutter. `runner-vakt.yml` kjører på `pull_request`
 og leser **bare workflow-filer (`.github/workflows/*.yml|yaml`) som PR-en legger til eller endrer** (diff mot base fra PR-API-et).
-Eksisterende filer PR-en ikke rører blokkerer aldri, så vi rydder gradvis. Jobben henter aldri PR-kode: filene hentes som tekst via
+Eksisterende filer PR-en ikke rører blokkerer aldri, så vi rydder gradvis. I en endret fil teller bare `runs-on`-linjer (i blokkform: listelinjer) som PR-en har lagt til eller endret, funnet fra `patch` i `pulls/<n>/files`. En Renovate-pinn som bare endrer en `uses:`-linje blir dermed aldri rød av en eldre bar `runs-on` i samme fil. Nye filer sjekkes helt, og mangler API-et `patch` (stor diff), sjekkes hele fila. Jobben henter aldri PR-kode: filene hentes som tekst via
 API-et (fra head-repoet, også for fork) og leses av `scripts/runner-vakt/hostet.mjs`.
 
 For hver jobb med `runs-on` gir vakten `::error file=…,line=…` når verdien er en ren hostet etikett (`ubuntu-*`, `windows-*`, `macos-*`,

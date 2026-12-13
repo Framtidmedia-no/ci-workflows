@@ -3,6 +3,8 @@
 # Hostede GitHub-minutter er det som koster penger. Org-variabelen CI_RUNS_ON gir egne runnere (bare private repoer),
 # men en jobb med `runs-on: ubuntu-latest` ignorerer den og lekker minutter. Vakten leser bare workflow-filer som er
 # lagt til eller endret i PR-en (diff mot base, fra PR-API-et), så eksisterende filer PR-en ikke rører blokkerer aldri.
+# I en endret fil teller bare runs-on-linjer PR-en har lagt til eller endret (patch fra PR-API-et), så en Renovate-pinn av en
+# uses:-linje ikke blir rød av en eldre runs-on i samme fil. Ny fil, eller manglende patch (stor diff): hele fila.
 #
 # Feil (::error med fil og linje) for hver jobb med `runs-on` som er en ren hostet etikett (ubuntu-*, windows-*, macos-*,
 # også i liste) eller et uttrykk med en slik etikett som ikke bruker valget, og som ikke

@@ -132,13 +132,13 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$sti" in
-  repos/eier/repo/pulls/7/files*) jq -r "$uttrykk" "$FX/files.json" ;;
+  repos/eier/repo/pulls/*/files*) n="${sti#repos/eier/repo/pulls/}"; n="${n%%/*}"; jq -r "$uttrykk" "$FX/files-$n.json" ;;
   repos/fork/repo/contents/*) f="${sti#repos/fork/repo/contents/}"; f="${f%%\?ref=*}"; cat "$FX/contents/$f" ;;
   *) echo "HTTP 404: $sti" >&2; exit 1 ;;
 esac
 GH
 chmod +x "$TMP/bin/gh"
-cat > "$TMP/fx/files.json" <<'J'
+cat > "$TMP/fx/files-7.json" <<'J'
 [{"filename":"README.md","status":"modified"},
  {"filename":".github/workflows/ny.yml","status":"added"},
  {"filename":".github/workflows/endret.yaml","status":"modified"},
@@ -164,5 +164,42 @@ if [ "$code" != 1 ] || ! printf '%s' "$ut" | grep -qF 'file=.github/workflows/ny
   echo "FEILET: ende-til-ende mot hentede filer (exit $code)"; echo "$ut"; exit 1
 fi
 echo "  ok: hentede filer sjekkes ende-til-ende"; ok=$((ok+1))
+
+
+# --- bare linjer PR-en har lagt til eller endret (FRA-2580, Renovate-pinner) ---
+HDR=.github/workflows
+SIK=$'jobs:\n  runner:\n    uses: org/ci/.github/workflows/velg-runner.yml@NY\n  bygg:\n    runs-on: ubuntu-latest\n    steps:\n      - run: x'
+BLOKK=$'jobs:\n  a:\n    runs-on:\n      - ubuntu-latest\n    steps: []'
+printf '%s\n' "$SIK" > "$TMP/fx/contents/$HDR/sik.yml"
+printf '%s\n' "$BLOKK" > "$TMP/fx/contents/$HDR/blokk.yml"
+# scen <nr> <navn> <forventet-exit> <fil> <status> <patch-eller-"-">
+scen() {
+  local nr="$1" navn="$2" ons="$3" fil="$4" status="$5" patch="$6" ut2 code2
+  if [ "$patch" = "-" ]; then
+    jq -n --arg f "$HDR/$fil" --arg s "$status" '[{filename:$f,status:$s}]' > "$TMP/fx/files-$nr.json"
+  else
+    jq -n --arg f "$HDR/$fil" --arg s "$status" --arg p "$patch" '[{filename:$f,status:$s,patch:$p}]' > "$TMP/fx/files-$nr.json"
+  fi
+  rm -rf "$TMP/ut$nr"; mkdir -p "$TMP/ut$nr"
+  PR_NUMMER="$nr" UT="$TMP/ut$nr" PATH="$TMP/bin:$PATH" bash "$HENT" > /dev/null 2>&1 || { echo "FEILET: $navn (hent-endrede feilet)"; exit 1; }
+  local a=()
+  while IFS= read -r l; do a+=("$l"); done < "$TMP/ut$nr/.liste"
+  ut2="$(cd "$TMP/ut$nr" && node "$SJEKK" "${a[@]}" 2>&1)"; code2=$?
+  [ "$code2" = "$ons" ] || { echo "FEILET: $navn (exit $code2, ønsket $ons)"; echo "$ut2"; exit 1; }
+  echo "  ok: $navn"; ok=$((ok+1))
+}
+scen 11 "endret fil der bare uses-linja er endret og fila har bar ubuntu-latest: grønn" 0 sik.yml modified \
+  $'@@ -2,3 +2,3 @@\n   runner:\n-    uses: org/ci/.github/workflows/velg-runner.yml@GAMMEL\n+    uses: org/ci/.github/workflows/velg-runner.yml@NY\n   bygg:'
+scen 12 "samme fil der runs-on-linja er endret til ubuntu-latest: rød" 1 sik.yml modified \
+  $'@@ -4,3 +4,3 @@\n   bygg:\n-    runs-on: self-hosted\n+    runs-on: ubuntu-latest\n     steps:'
+scen 13 "ny fil med bar ubuntu-latest: rød (alle linjer er lagt til)" 1 sik.yml added \
+  $'@@ -0,0 +1,7 @@\n+jobs:\n+  runner:\n+    uses: org/ci/.github/workflows/velg-runner.yml@NY\n+  bygg:\n+    runs-on: ubuntu-latest\n+    steps:\n+      - run: x'
+scen 14 "endret fil uten patch (stor diff) sjekkes i sin helhet: rød" 1 sik.yml modified -
+scen 15 "blokkform: bare listelinja er endret til ubuntu-latest: rød" 1 blokk.yml modified \
+  $'@@ -3,3 +3,3 @@\n     runs-on:\n-      - self-hosted\n+      - ubuntu-latest\n     steps: []'
+scen 16 "blokkform: annen linje endret, runs-on-listen urørt: grønn" 0 blokk.yml modified \
+  $'@@ -4,2 +4,2 @@\n       - ubuntu-latest\n-    steps: [1]\n+    steps: []'
+scen 17 "kun slettede linjer (ingen + i patchen): grønn" 0 sik.yml modified \
+  $'@@ -4,4 +4,3 @@\n   bygg:\n-    # gammel kommentar\n     runs-on: ubuntu-latest\n     steps:'
 
 echo "runner-vakt-hostet: $ok sjekker ok"

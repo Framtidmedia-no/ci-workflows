@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Runner-vakt (FRA-2580): feiler når en endret workflow-fil har en jobb med bar hostet `runs-on`.
 //
-// Bruk: node hostet.mjs <workflow-fil>...   (stier relative til arbeidsmappen)
+// Bruk: node hostet.mjs <workflow-fil>[:<linjer>]...   (stier relative til arbeidsmappen; «:3,7» = bare disse linjene er endret)
 // Filene er bare data: de leses som tekst og kjøres aldri. Ingen YAML-bibliotek, bare en linjeskanner som
 // holder seg til `jobs:`-seksjonen og jobbenes egen `runs-on` (ikke `inputs:` eller `with:`).
 //
@@ -48,7 +48,9 @@ function hostetEtiketter(verdi) {
 }
 
 // Returnerer [{ linje, verdi }] for jobber som bryter regelen.
-export function sjekkTekst(tekst) {
+// `tillatt` (Set av linjenumre, 1-basert) begrenser til runs-on-linjer som PR-en har lagt til eller endret (i blokkform
+// teller en endret listelinje). null = hele fila.
+export function sjekkTekst(tekst, tillatt = null) {
   const linjer = tekst.split(/\r?\n/);
   const funn = [];
   let iJobs = false;
@@ -73,6 +75,7 @@ export function sjekkTekst(tekst) {
     if (!m) continue;
     const verdi = utenKommentar(m[1]);
     let tekstVerdi = verdi;
+    let slutt = i; // siste linje som hører til verdien (blokkform går over flere)
     if (verdi === '') {
       // Blokkform: les listen eller mappingen under.
       const deler = [];
@@ -80,6 +83,7 @@ export function sjekkTekst(tekst) {
         if (erTom(linjer[j])) continue;
         if (innrykk(linjer[j]) <= ind) break;
         deler.push(utenKommentar(linjer[j]));
+        slutt = j;
       }
       tekstVerdi = deler.join(' ');
     }
@@ -93,6 +97,11 @@ export function sjekkTekst(tekst) {
     const erUttrykk = tekstVerdi.includes('${{');
     const brukerValg = GYLDIG_UTTRYKK.some((re) => re.test(tekstVerdi));
     if (!(erRen || (erUttrykk && etiketter.length > 0)) || (erUttrykk && brukerValg)) continue;
+    if (tillatt) {
+      let berort = false;
+      for (let n = i + 1; n <= slutt + 1; n++) if (tillatt.has(n)) berort = true;
+      if (!berort) continue;
+    }
     const kommentar = (s) => HOSTET_KOMMENTAR.test(s);
     const sammeLinje = kommentar(linje.slice(linje.indexOf('runs-on')));
     const linjeOver = i > 0 && /^\s*#/.test(linjer[i - 1]) && kommentar(linjer[i - 1]);
@@ -117,7 +126,11 @@ function hovedprogram(argv) {
     return 0;
   }
   let antall = 0;
-  for (const fil of filer) {
+  for (const arg of filer) {
+    // «sti» = hele fila, «sti:3,7» = bare disse linjene (fra hent-endrede.sh), «sti:» = ingen linjer.
+    const m = arg.match(/^(.*):([0-9,]*)$/);
+    const fil = m ? m[1] : arg;
+    const tillatt = m ? new Set(m[2].split(',').filter(Boolean).map(Number)) : null;
     let tekst;
     try {
       tekst = readFileSync(fil, 'utf8');
@@ -125,7 +138,7 @@ function hovedprogram(argv) {
       console.log(`::warning file=${fil}::runner-vakt kunne ikke lese filen (${e.code ?? e.message}), hoppet over`);
       continue;
     }
-    for (const f of sjekkTekst(tekst)) {
+    for (const f of sjekkTekst(tekst, tillatt)) {
       antall++;
       const melding = MELDING.replace('%V', f.verdi.replace(/[\r\n%]/g, ' ')).replace(/\n/g, ' ');
       console.log(`::error file=${fil},line=${f.linje},title=Bar hostet runs-on::${melding}`);
