@@ -625,3 +625,55 @@ Merk at `utlost_av_endring=true` uten filter lar synken skrive alle Auth-mål so
 
 Test: legg `dev` midlertidig inn i `enabledConfigs`, sett en ufarlig nøkkel i `dev`, se etter en ny `workflow_dispatch`-kjøring
 (`gh run list --workflow <fil> --event workflow_dispatch`), slett nøkkelen og fjern `dev` fra `enabledConfigs` igjen.
+
+## dependency-sak.yml — Linear-saker for Renovate-PR-er (FRA-2767)
+
+Bare det som står fast havner i Linear, med én sak per sårbarhet. Logikken ligger i `scripts/dependency-sak/sak.mjs`
+og testes i `tests/dependency-sak.test.mjs` (selvtest-jobben for sentry-agent-scriptene).
+
+| PR fra Renovate | Når kommer saken | Når lukkes den |
+|---|---|---|
+| `major` (også sikkerhets-major) | Når PR-en åpnes, én sak per PR (uendret) | Når PR-en merges |
+| `security` uten `major` | Daglig kjøring: PR-en er fortsatt åpen etter 48 timer, eller CI på PR-en er rød | Når alle PR-ene i saken er merget (minst én merget, resten merget eller lukket) |
+
+- **Én sak per sårbarhet og Linear-team.** Nøkkelen er første GHSA i PR-teksten, ellers første CVE. Uten noen ID blir det én
+  sak per PR. Tittel: `Sikkerhet: <pakke> <fra> → <til> (<GHSA>) i N repoer`, og hver PR ligger som vedlegg. Tittel og
+  beskrivelse regnes ut fra vedleggene ved hver kjøring, så notater skrives som kommentarer.
+- **Ingen doble saker på tvers av repoer.** GitHub-concurrency gjelder bare innen ett repo. Saken får derfor en
+  deterministisk ID (UUID v4-format avledet av team og sårbarhet, sendt som `id` i `issueCreate`). Samme ID kan ikke bli
+  to saker. Feiler opprettelsen, leser kjøringen saken med den ID-en og legger PR-en til som vedlegg. Det fungerer
+  uansett hvilken feil Linear gir. `attachmentCreate` oppdaterer vedlegget hvis samme URL allerede ligger på saken
+  (verifisert mot Linear-skjemaet 18.12.2026).
+- **Lukket sak, ny PR:** en lukket sårbarhetssak åpnes igjen når en ny PR for samme sårbarhet legges til (ikke ved daglige
+  oppdateringer av PR-er som allerede er vedlegg, så en sak du har avvist for hånd blir ikke gjenåpnet hver dag).
+- **Rød CI** oppdages av den daglige kjøringen (check runs med `failure`/`timed_out`/`startup_failure` eller commit-status
+  `failure`/`error`), altså innen et døgn.
+- **Ubetrodd data** (PR-tittel og -tekst) leses av skriptet fra hendelsesfila og GitHub-API-et, aldri via `${{ }}` i `run:`.
+  Skriptene hentes fra ci-workflows på `ci-ref` (i ci-workflows selv: `main`), aldri fra PR-en. Jobben står på hostet runner
+  og har bare lese-rettigheter til GitHub (`contents`, `pull-requests`, `checks`, `statuses`).
+
+Kalleren i hvert repo (erstatter den gamle kopien av hele workflowet):
+
+```yaml
+name: Dependency-sak i Linear
+on:
+  pull_request:
+    types: [opened, reopened, labeled, closed]
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dependency-sak:
+    permissions: { contents: read, pull-requests: read, checks: read, statuses: read }
+    uses: Framtidmedia-no/ci-workflows/.github/workflows/dependency-sak.yml@<SHA> # main
+    with:
+      ci-ref: <samme SHA>
+      team-key: ${{ vars.LINEAR_TEAM_KEY }}
+    secrets:
+      LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+```
+
+Repoene som fortsatt har en kopi av det gamle workflowet (sak for hver sikkerhets-PR når den åpnes), får ikke den nye
+oppførselen før kalleren over er rullet ut der.

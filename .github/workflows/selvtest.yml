@@ -131,6 +131,7 @@ jobs:
       - run: node --test tests/sentry-koble.test.mjs
       - run: node --test tests/sentry-finn-sak.test.mjs
       - run: bash tests/sentry-agent-testbevis.test.sh
+      - run: node --test tests/dependency-sak.test.mjs
   safe-chain:
     name: Aikido Safe Chain blokkerer malware ved install (lint-gate, sentry-agent)
     # hostet: Må på GitHub: legger malware-shims i PATH og installerer et testpakke-malware, så det skal ikke skje på en persistent runner (FRA-2460).

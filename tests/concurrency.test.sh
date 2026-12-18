@@ -6,7 +6,8 @@ set -uo pipefail
 RAD="$(cd "$(dirname "$0")/.." && pwd)"
 WFD="$RAD/.github/workflows"
 MED="claude-review codex-review csp-sjekk lint-gate runner-vakt sikkerhet ssrf-drift supabase-test tree-gronn"
-UTEN="velg-runner doppler-synk supabase-live-drift sentry-agent sentry-lukk"
+# dependency-sak: kjører på timeplan; køen står på jobben (cw-dependency-sak-…) og avbryter aldri (FRA-2767).
+UTEN="velg-runner doppler-synk supabase-live-drift sentry-agent sentry-lukk dependency-sak"
 feil=0
 for n in $MED; do
   f="$WFD/$n.yml"
