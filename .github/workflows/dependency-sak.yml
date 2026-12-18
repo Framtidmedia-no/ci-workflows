@@ -1,76 +1,111 @@
-# Lager en Linear-sak for hver major-oppdatering og hvert sikkerhetsfiks fra Renovate.
-# Minor og patch automerges og får ingen sak. Dependency Dashboard er av, så det kommer ingen "evig" sak.
+# Linear-saker for Renovate-PR-er (FRA-2767). Logikken ligger i scripts/dependency-sak/sak.mjs.
 #
-# Team velges av org-variabelen LINEAR_TEAM_KEY (repo-variabel overstyrer, f.eks. MOBILE/VEG/ESP).
-# Nøkkelen LINEAR_API_KEY er en org-secret. Uten den hopper workflowet over, uten å feile.
+#   major (også sikkerhets-major): én sak per PR når PR-en åpnes (uendret). Lukkes når PR-en merges.
+#   security uten major: ingen sak når PR-en åpnes. Den daglige kjøringen lager sak bare når PR-en fortsatt er åpen
+#     etter 48 timer, eller når CI på PR-en er rød. En grønn patch/minor som Renovate automerger, gir ingen sak.
+#   Én sak per sårbarhet (GHSA, ellers CVE) per Linear-team, med PR-ene som vedlegg:
+#     «Sikkerhet: <pakke> <fra> → <til> (<GHSA>) i N repoer». Saken lukkes når alle PR-ene er merget.
+#   Samtidige kjøringer i flere repoer: saken har en deterministisk ID (team + sårbarhet), så samme sårbarhet
+#     ikke kan bli to saker. Kjøringen som taper kappløpet, leser saken og legger seg til som vedlegg. GitHub-concurrency gjelder bare innen ett repo
+#     og kan ikke løse dette alene.
+#
+# Kalles fra hvert repo (anbefalt, pinnet på SHA av Renovate):
+#   on:
+#     pull_request: { types: [opened, reopened, labeled, closed] }
+#     schedule: [{ cron: '23 5 * * *' }]
+#     workflow_dispatch:
+#   permissions: { contents: read }
+#   jobs:
+#     dependency-sak:
+#       permissions: { contents: read, pull-requests: read, checks: read, statuses: read }
+#       uses: Framtidmedia-no/ci-workflows/.github/workflows/dependency-sak.yml@<SHA> # main
+#       with: { ci-ref: <samme SHA>, team-key: '${{ vars.LINEAR_TEAM_KEY }}' }
+#       secrets: { LINEAR_API_KEY: '${{ secrets.LINEAR_API_KEY }}' }   # eksplisitt, aldri inherit
+#
+# Team: input team-key, ellers vars.LINEAR_TEAM_KEY (org-variabel, repo-variabel overstyrer, f.eks. MOBILE/VEG/ESP).
+# Uten LINEAR_API_KEY eller team hopper workflowet over uten å feile.
+# Ubetrodd data (PR-tittel, -tekst, labels) leses av skriptet fra hendelsesfila og GitHub-API-et, aldri via ${{ }} i run:.
+# Skriptene hentes fra ci-workflows på ci-ref (når workflowet kjører i ci-workflows selv: main), aldri fra PR-en.
 name: Dependency-sak i Linear
 
 on:
   pull_request:
-    types: [opened, reopened, labeled]
+    types: [opened, reopened, labeled, closed]
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ci-ref:
+        description: Ref i ci-workflows som scripts hentes fra. Kalleren setter samme SHA som i uses
+        type: string
+        default: main
+      team-key:
+        description: Linear-team (f.eks. FRA, MOBILE, GR). Tom = vars.LINEAR_TEAM_KEY
+        type: string
+        default: ''
+    secrets:
+      LINEAR_API_KEY:
+        required: false
 
 permissions:
   contents: read
 
-# Renovate setter flere labels rett etter at PR-en er åpnet, og hvert event starter en kjøring.
-# Uten kø ser alle kjøringene «ingen sak» samtidig og lager én sak hver. Køen gjør at den andre
-# kjøringen finner vedlegget fra den første.
-concurrency:
-  group: dependency-sak-${{ github.repository }}-${{ github.event.pull_request.number }}
-  cancel-in-progress: false
-
 jobs:
   lag-sak:
     if: >-
-      github.event.pull_request.user.login == 'renovate[bot]' &&
-      (contains(github.event.pull_request.labels.*.name, 'major') ||
-       contains(github.event.pull_request.labels.*.name, 'security'))
-    # hostet: Sikkerhetsport: kjører bare for renovate-PR-er (tredjepartsinnhold) og skriver til Linear, så engangsrunner (FRA-2460).
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.user.login == 'renovate[bot]' &&
+       (contains(github.event.pull_request.labels.*.name, 'major') ||
+        contains(github.event.pull_request.labels.*.name, 'security')))
+    # hostet: Sikkerhetsport: kjører for renovate-PR-er (tredjepartsinnhold) og skriver til Linear, så engangsrunner (FRA-2460).
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+    # Renovate setter flere labels rett etter at PR-en er åpnet, og hvert event starter en kjøring. Køen per PR gjør at
+    # den andre kjøringen finner vedlegget fra den første. Planlagte kjøringer køes per repo. På tvers av repoer
+    # beskytter den deterministiske saks-ID-en (se toppen). Prefikset cw- kolliderer aldri med kallerens gruppe (FRA-947).
+    concurrency:
+      group: cw-dependency-sak-${{ github.repository }}-${{ github.event.pull_request.number || github.event_name }}
+      cancel-in-progress: false
     env:
-      LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
-      TEAM_KEY: ${{ vars.LINEAR_TEAM_KEY }}
-      PR_URL: ${{ github.event.pull_request.html_url }}
-      PR_TITLE: ${{ github.event.pull_request.title }}
-      PR_NUMBER: ${{ github.event.pull_request.number }}
       REPO: ${{ github.repository }}
-      IS_SECURITY: ${{ contains(github.event.pull_request.labels.*.name, 'security') }}
+      TEAM_KEY: ${{ inputs.team-key || vars.LINEAR_TEAM_KEY }}
+      DS: ${{ github.workspace }}/../dependency-sak-ci
     steps:
-      - name: Opprett sak hvis den ikke finnes
-        shell: bash
+      - name: Sjekk nøkkel og team
+        id: start
+        env:
+          HAR_LINEAR: ${{ secrets.LINEAR_API_KEY != '' }}
         run: |
           set -euo pipefail
-          if [ -z "${LINEAR_API_KEY:-}" ] || [ -z "${TEAM_KEY:-}" ]; then
+          if [ "$HAR_LINEAR" != "true" ] || [ -z "${TEAM_KEY:-}" ]; then
             echo "::notice::LINEAR_API_KEY eller LINEAR_TEAM_KEY mangler. Hopper over."
-            exit 0
+            echo "kjor=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          gql() {
-            curl -sS --fail-with-body https://api.linear.app/graphql \
-              -H "Authorization: $LINEAR_API_KEY" -H 'Content-Type: application/json' -d "$1"
-          }
+          [[ "$TEAM_KEY" =~ ^[A-Za-z0-9]{1,10}$ ]] || { echo "::error::Ugyldig LINEAR_TEAM_KEY"; exit 1; }
+          echo "kjor=true" >> "$GITHUB_OUTPUT"
 
-          # Finnes saken fra før? (samme PR-URL som vedlegg)
-          existing=$(gql "$(jq -n --arg u "$PR_URL" '{query:"query($u:String!){attachmentsForURL(url:$u){nodes{id}}}",variables:{u:$u}}')" \
-            | jq -r '.data.attachmentsForURL.nodes | length')
-          if [ "$existing" != "0" ]; then
-            echo "Sak finnes allerede for $PR_URL"
-            exit 0
-          fi
+      - name: Hent scripts fra ci-workflows
+        if: steps.start.outputs.kjor == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Framtidmedia-no/ci-workflows
+          ref: ${{ inputs.ci-ref || 'main' }}
+          path: dependency-sak-ci
+          persist-credentials: false
 
-          team_id=$(gql "$(jq -n --arg k "$TEAM_KEY" '{query:"query($k:String!){teams(filter:{key:{eq:$k}}){nodes{id}}}",variables:{k:$k}}')" \
-            | jq -r '.data.teams.nodes[0].id // empty')
-          [ -n "$team_id" ] || { echo "::error::Fant ikke Linear-team $TEAM_KEY"; exit 1; }
+      - name: Flytt scripts ut av arbeidsmappen
+        if: steps.start.outputs.kjor == 'true'
+        run: mv dependency-sak-ci "$DS"
 
-          if [ "$IS_SECURITY" = "true" ]; then prio=2; kind="Sikkerhetsfiks"; else prio=3; kind="Major-oppdatering"; fi
-          title="$kind: $PR_TITLE ($REPO)"
-          desc=$(printf '%s i %s.\n\nPR: %s\n\nRenovate-PR-en lukkes eller merges av Renovate/GitHub. Saken lages automatisk av workflowet «Dependency-sak i Linear».' "$kind" "$REPO" "$PR_URL")
-
-          issue_id=$(gql "$(jq -n --arg t "$team_id" --arg ti "$title" --arg d "$desc" --argjson p "$prio" \
-            '{query:"mutation($i:IssueCreateInput!){issueCreate(input:$i){success issue{id identifier}}}",variables:{i:{teamId:$t,title:$ti,description:$d,priority:$p}}}')" \
-            | jq -r '.data.issueCreate.issue.id // empty')
-          [ -n "$issue_id" ] || { echo "::error::Kunne ikke opprette sak"; exit 1; }
-
-          gql "$(jq -n --arg i "$issue_id" --arg u "$PR_URL" --arg t "PR #$PR_NUMBER" \
-            '{query:"mutation($i:String!,$u:String!,$t:String){attachmentLinkURL(issueId:$i,url:$u,title:$t){success}}",variables:{i:$i,u:$u,t:$t}}')" >/dev/null
-          echo "Opprettet sak for $PR_URL"
+      - name: Lag, oppdater eller lukk saker
+        if: steps.start.outputs.kjor == 'true'
+        env:
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: node "$DS/scripts/dependency-sak/sak.mjs"
