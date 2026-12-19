@@ -59,6 +59,12 @@ test('sentry-repoer.json: alle Gange-Rolv-slugs og alt i Gange-Rolv-AS står ute
   }
 })
 
+test('sentry-repoer.json: framtid-crm-mal har eget prosjekt og peker på malen, ikke Framtid-CRM', () => {
+  // Hendelsene fra malen havnet i prosjektet framtid-crm og ble laget som saker mot Framtid-CRM (FRA-2667).
+  assert.equal(finnRepo('framtid-crm-mal', KART)?.repo, 'Framtidmedia-no/framtid-crm-mal')
+  assert.equal(finnRepo('framtid-crm', KART)?.repo, 'Framtidmedia-no/Framtid-CRM')
+})
+
 test('sentry-repoer.json: hver rad har gyldig form, og automerge bare i Framtidmedia-no', () => {
   const tillatt = new Set(['repo', 'agent', 'automerge', 'test', 'kilde', 'ci_trygg', 'merknad'])
   for (const [slug, rad] of Object.entries(KART)) {
