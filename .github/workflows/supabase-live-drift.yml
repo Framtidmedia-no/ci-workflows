@@ -43,6 +43,12 @@
 #       permissions:
 #         contents: read
 #
+# Token som environment-secret (valgfritt): sett `environment: prd` og send det scopede tokenet med NAVN
+# (`SUPABASE_LIVE_DRIFT_TOKEN: ${{ secrets.SUPABASE_LIVE_DRIFT_TOKEN }}`). Et GitHub-environment kan ikke settes på en jobb som
+# kaller en gjenbrukbar workflow, så det settes her, i den kalte jobben. Miljø-secrets når jobben bare hvis kalleren også
+# sender dem med navn; ellers blir de tomme uten feilmelding. Environmentet bør ha branch-policy (bare `main`) og ingen
+# påkrevd godkjenner (som ville stoppet ukentlig kjøring). Uten `environment` (tom streng, standard) er alt som før.
+#
 # Repoet er offentlig: ingen hemmeligheter eller prosjektspesifikke verdier skal ligge her.
 name: Supabase live-drift
 
@@ -77,10 +83,17 @@ on:
         description: 'JSON for runs-on, f.eks. "ubuntu-latest" eller output fra velg-runner.yml'
         type: string
         default: '"ubuntu-latest"'
+      environment:
+        description: 'GitHub-environment jobben kjører i (f.eks. prd), så tokenet kan ligge som environment-secret bak en branch-policy. Tom streng = ingen environment (standard)'
+        type: string
+        default: ''
     secrets:
       SUPABASE_ACCESS_TOKEN:
-        description: Supabase personlig access token (Doppler ci). Kun lesing brukes.
-        required: true
+        description: Supabase access token (Doppler ci). Kun lesing brukes. Påkrevd hvis ikke SUPABASE_LIVE_DRIFT_TOKEN sendes
+        required: false
+      SUPABASE_LIVE_DRIFT_TOKEN:
+        description: Scopet token som ligger som environment-secret (se input environment). Har forrang over SUPABASE_ACCESS_TOKEN
+        required: false
       SUPABASE_PROJECT_REF:
         description: Alternativ til input project-ref
         required: false
@@ -93,13 +106,15 @@ jobs:
     name: Live-drift (${{ inputs.miljo }})
     runs-on: ${{ (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON(inputs.runs-on) }}
     timeout-minutes: 10
+    # Tom streng gir ingen environment (eksisterende kallere er uendret).
+    environment: ${{ inputs.environment }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Kartlegg live-databasen (kun lesing)
         env:
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_LIVE_DRIFT_TOKEN || secrets.SUPABASE_ACCESS_TOKEN }}
           REF_SECRET: ${{ secrets.SUPABASE_PROJECT_REF }}
           REF_INPUT: ${{ inputs.project-ref }}
           MILJO: ${{ inputs.miljo }}
