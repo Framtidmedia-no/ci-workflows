@@ -346,7 +346,9 @@ jobs:
     permissions: { contents: read }
 ```
 
-Én jobb per miljø (stg/prd). Valgfrie inputs: `config-file`, `working-directory`, `hopp-over` (kommaseparerte kind), `runs-on`.
+Én jobb per miljø (stg/prd). Valgfrie inputs: `config-file`, `working-directory`, `hopp-over` (kommaseparerte kind), `runs-on`, `environment`.
+Tokenet kan ligge som environment-secret: sett `environment: prd` og send `SUPABASE_LIVE_DRIFT_TOKEN: ${{ secrets.SUPABASE_LIVE_DRIFT_TOKEN }}` med navn
+(miljø-secrets når jobben bare hvis kalleren sender dem med navn). Tom `environment` (standard) betyr ingen environment, så eksisterende kallere er uendret.
 Rødt betyr nye funn: rett opp med en migrasjon, ikke ved å utvide unntakene. Selvtest: `bash tests/live-drift.test.sh`
 (engangs-Postgres bak en falsk Management API) og `selvtest-live-drift.yml`. Aldri kjør selvtesten mot en ekte database.
 

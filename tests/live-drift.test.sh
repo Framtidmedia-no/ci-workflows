@@ -169,4 +169,10 @@ grep -q "token_klartekst: integrasjon.access_token" <<<"$ut" && feil "unntatt to
 echo "  ok: tokenkolonne-unntak gjenbrukes"; ok=$((ok+1))
 rm -f "$TMP/api/ssl.json"
 UTVIDET=true forvent "API-feil gir sjekk_feilet, ikke krasj" 0 "sjekk_feilet: ssl"
+# environment-input: tom streng (standard) = ingen environment, og scopet token har forrang uten å kreve SUPABASE_ACCESS_TOKEN.
+grep -q '^    environment: ${{ inputs.environment }}$' "$WF" || feil "jobben bruker ikke inputs.environment"
+awk '/^      environment:$/{f=1} f&&/default:/{print; exit}' "$WF" | grep -q "default: ''" || feil "environment-input mangler tom standard"
+grep -q 'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_LIVE_DRIFT_TOKEN || secrets.SUPABASE_ACCESS_TOKEN }}' "$WF" || feil "scopet token har ikke forrang"
+awk '/^    secrets:$/{f=1} f&&/SUPABASE_ACCESS_TOKEN:/{g=1} g&&/required:/{print; exit}' "$WF" | grep -q "required: false" || feil "SUPABASE_ACCESS_TOKEN skal ikke lenger være påkrevd"
+echo "  ok: environment-input og scopet token"; ok=$((ok+1))
 echo "LIVE-DRIFT-SELVTEST OK ($ok kontroller)"
