@@ -30,6 +30,9 @@ sqla() { docker exec -i "$NAVN" psql -U supabase_admin -d postgres -q -v ON_ERRO
 sql() { docker exec -i "$NAVN" psql -U postgres -d postgres -q -v ON_ERROR_STOP=1 -c "$1" >/dev/null || feil "sql feilet: $1"; }
 
 mkdir -p "$TMP/api"
+# FRA-2892: auth-konfigen leses alltid. Tilfellene for faktortypene ligger i live-drift-faktorer.test.mjs.
+MFA_AV='"mfa_phone_enroll_enabled":false,"mfa_phone_verify_enabled":false,"mfa_web_authn_enroll_enabled":false,"mfa_web_authn_verify_enabled":false'
+printf '{%s}' "$MFA_AV" > "$TMP/api/auth.json"
 node "$RAD/tests/live-drift-api.mjs" "$PORT" "$NAVN" "$TOKEN" "$REF" "$TMP/api" > "$TMP/api.log" 2>&1 & API_PID=$!; disown "$API_PID" 2>/dev/null
 for _ in $(seq 1 30); do grep -q klar "$TMP/api.log" && break; sleep 0.3; done
 grep -q klar "$TMP/api.log" || feil "falsk API startet ikke"
@@ -122,7 +125,7 @@ sql "revoke insert on public.ordre from anon" ; sql "delete from public.ordre"
 sql "drop policy if exists r on public.ref"
 ok_api() { printf '%s' '{"config":{"dbAllowedCidrs":["203.0.113.7/32"],"dbAllowedCidrsV6":[]}}' > "$TMP/api/nettverk.json"
   printf '%s' '{"currentConfig":{"database":true}}' > "$TMP/api/ssl.json"
-  printf '%s' '{"password_min_length":12,"password_hibp_enabled":true,"jwt_exp":3600,"mfa_totp_enroll_enabled":true}' > "$TMP/api/auth.json"; }
+  printf '{"password_min_length":12,"password_hibp_enabled":true,"jwt_exp":3600,"mfa_totp_enroll_enabled":true,%s}' "$MFA_AV" > "$TMP/api/auth.json"; }
 ok_api
 UTVIDET=false forvent "utvidet av: ingen utvidede sjekker kjører" 0 "OK: ingen nye funn"
 ut="$(UTVIDET=false kjor)"; grep -q "Utvidede sjekker" <<<"$ut" && feil "utvidede sjekker kjørte uten å være slått på"
@@ -134,7 +137,7 @@ printf '%s' '{"config":{"dbAllowedCidrs":["0.0.0.0/0"],"dbAllowedCidrsV6":["::/0
 UTVIDET=true forvent "åpent nettverk gir varsel" 0 "nettverk_apent"
 printf '%s' '{"currentConfig":{"database":false}}' > "$TMP/api/ssl.json"
 UTVIDET=true forvent "SSL av gir varsel" 0 "ssl_ikke_pavunget"
-printf '%s' '{"password_min_length":6,"password_hibp_enabled":false,"jwt_exp":604800,"mfa_totp_enroll_enabled":false}' > "$TMP/api/auth.json"
+printf '{"password_min_length":6,"password_hibp_enabled":false,"jwt_exp":604800,"mfa_totp_enroll_enabled":false,%s}' "$MFA_AV" > "$TMP/api/auth.json"
 UTVIDET=true forvent "svak auth-konfig gir fire varsler" 0 "auth_passordlengde"
 UTVIDET=true forvent "lekket-passord av" 0 "auth_lekket_passord"
 UTVIDET=true forvent "lang JWT-levetid" 0 "auth_jwt_utloep"

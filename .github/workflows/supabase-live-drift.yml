@@ -12,6 +12,10 @@
 #   anon_kan_endre             anon kan skrive til tabell/visning/sekvens i public
 #   using_true                 policy med using (true) / with check (true) utenfor unntakene
 #   user_metadata              policy eller funksjon som leser raw_user_meta_data / user_metadata
+#   auth_mfa_faktortype        telefon- eller WebAuthn-MFA er slått på i Supabase Auth, eller feltet mangler (FRA-2892).
+#                              Appene utfordrer bare TOTP. Alltid påkrevd; et repo som bygger støtte unntar faktortypen
+#                              med `with: tillatte-mfa-faktorer: phone` (eller web_authn). hopp-over slår ikke av denne.
+#                              Utskriften har bare feltnavn og sann/usann, aldri resten av auth-konfigen (hemmeligheter).
 #
 # Unntak GJENBRUKES fra prosjektets pgTAP-konfig (supabase/tests/database/_config.sqlinc), så pgTAP og live-sjekken
 # har én unntaksliste: tests_rls_unntak, tests_anon_funksjon_allowlist, tests_using_true_unntak, tests_anon_skriv_unntak,
@@ -75,6 +79,10 @@ on:
         description: 'Kommaseparerte kind som ikke skal sjekkes, f.eks. "user_metadata"'
         type: string
         default: ''
+      tillatte-mfa-faktorer:
+        description: 'Kommaseparerte MFA-faktortyper appen har bygget støtte for og som derfor kan være slått på: phone, web_authn. Tom = ingen (standard, FRA-2892)'
+        type: string
+        default: ''
       utvidet:
         description: 'Kjør de utvidede, rådgivende sjekkene (nettverk, SSL, auth, roller, buckets, token-kolonner, logging). Gir varsel, aldri rød jobb (FRA-1896)'
         type: boolean
@@ -122,6 +130,7 @@ jobs:
           CONFIG_FILE: ${{ inputs.config-file }}
           HOPP_OVER: ${{ inputs.hopp-over }}
           UTVIDET: ${{ inputs.utvidet }}
+          TILLATTE_MFA: ${{ inputs.tillatte-mfa-faktorer }}
         run: |
           # >>> drift
           set -euo pipefail
@@ -250,7 +259,34 @@ jobs:
           async function api(sti) {
             const svar = await fetch(`${base}/v1/projects/${ref}${sti}`, { headers: { Authorization: `Bearer ${token}` } })
             if (!svar.ok) throw new Error(`Management API ${sti} svarte ${svar.status}.`)
-            return svar.json()
+            // Feilmeldingen fra JSON-tolkingen siterer svaret, og auth-konfigen har hemmeligheter.
+            return svar.json().catch(() => { throw new Error(`Management API ${sti}: svaret kunne ikke tolkes.`) })
+          }
+
+          // Faktortyper appene ikke kan utfordre (FRA-2892). Alle fire skal være false med mindre typen er unntatt.
+          const MFA_FELT = {
+            phone: ['mfa_phone_enroll_enabled', 'mfa_phone_verify_enabled'],
+            web_authn: ['mfa_web_authn_enroll_enabled', 'mfa_web_authn_verify_enabled'],
+          }
+          async function mfaFaktortyper() {
+            const tillatt = (env.TILLATTE_MFA || '').split(',').map((s) => s.trim()).filter(Boolean)
+            if (tillatt.some((t) => !Object.hasOwn(MFA_FELT, t))) {
+              return [`auth_mfa_faktortype: ukjent verdi i tillatte-mfa-faktorer (gyldige: ${Object.keys(MFA_FELT).join(', ')})`]
+            }
+            let auth
+            try { auth = await api('/config/auth') } catch (e) {
+              return [`auth_mfa_faktortype: kunne ikke lese auth-konfigen. ${e instanceof Error ? e.message : 'Ukjent feil.'}`]
+            }
+            const feil = []
+            for (const [type, felter] of Object.entries(MFA_FELT)) {
+              for (const felt of felter) {
+                if (tillatt.includes(type)) { console.log(`${felt}: unntatt (tillatte-mfa-faktorer: ${type})`); continue }
+                if (auth?.[felt] === false) console.log(`${felt}: usann`)
+                else if (auth?.[felt] === true) feil.push(`auth_mfa_faktortype: ${felt} er sann, skal være usann (slå av i Supabase Auth, eller unnta ${type} hvis appen støtter den)`)
+                else feil.push(`auth_mfa_faktortype: ${felt} mangler (eller er ikke sann/usann) i auth-konfigen, så det er ikke bevist at den er av`)
+              }
+            }
+            return feil
           }
           const INTERNE_ROLLER = '^(supabase_|pgbouncer$|authenticator$|dashboard_user$|cli_login_|pgsodium|postgres$|pg_)'
           const TOKENNAVN = '(token|secret|api_key|apikey|access_key|refresh_token|password)'
@@ -341,14 +377,20 @@ jobs:
             const nye = aktive.filter((r) => !erUnntatt(r))
             const miljo = env.MILJO || 'live'
             console.log(`Live-drift ${miljo}: ${rader.length} treff, ${aktive.length - nye.length} unntatt (${registerAntall} fra offentlige_tabeller), ${nye.length} nye.`)
+            const mfaFeil = await mfaFaktortyper()
             if (env.UTVIDET === 'true') await utvidet(unntakUtvidet)
+            if (mfaFeil.length > 0) {
+              for (const l of mfaFeil) console.error(`::error::${l}`)
+              if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, `### MFA-faktortyper ${miljo}: ${mfaFeil.length} funn\n\n${mfaFeil.map((l) => `- \`${l}\``).join('\n')}\n`)
+              process.exitCode = 1
+            }
             if (nye.length > 0) {
               const linjer = nye.map((r) => `${r.kind}: ${r.navn}${r.detalj ? ` (${r.detalj})` : ''}`)
               for (const l of linjer) console.error(`::error::${l}`)
               if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, `### Live-drift ${miljo}: ${nye.length} nye funn\n\n${linjer.map((l) => `- \`${l}\``).join('\n')}\n\nRett opp med en migrasjon, ikke ved å utvide unntakene. Unntak kommer fra \`${env.CONFIG_FILE}\` og \`public.offentlige_tabeller\`.\n`)
               process.exit(1)
             }
-            console.log('OK: ingen nye funn.')
+            if (mfaFeil.length === 0) console.log('OK: ingen nye funn.')
           }
           main().catch((e) => { console.error(`::error::${e instanceof Error ? e.message : e}`); process.exit(1) })
           NODE
