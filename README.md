@@ -329,7 +329,10 @@ Selvtest: `bash tests/supabase-porter.test.sh` (falske `supabase`/`docker`, inge
 pgTAP tester skjemaet bygget fra migrasjonene. Denne kjører de universelle kartleggingsspørringene mot den **ekte**
 databasen via Supabase Management API (kun lesing av kataloger, ingen DB-passord, ingen radinnhold i utskriften), så en ACL
 som er endret manuelt i stg/prd blir fanget. Sjekker: anon default-ACL, anon-kjørbare funksjoner, tabeller uten RLS,
-anon-skriv, `using (true)` og `user_metadata` i autorisasjon. Unntakene gjenbrukes fra prosjektets pgTAP-konfig
+anon-skriv, `using (true)` og `user_metadata` i autorisasjon.
+Den leser også auth-konfigen og er rød hvis telefon- eller WebAuthn-MFA er slått på, eller feltet mangler (FRA-2892). Et repo
+som har bygget støtte unntar typen med `tillatte-mfa-faktorer: phone` eller `web_authn`. Selvtest uten Docker:
+`node --test tests/live-drift-faktorer.test.mjs`. Unntakene gjenbrukes fra prosjektets pgTAP-konfig
 (`supabase/tests/database/_config.sqlinc`) og fra registeret `public.offentlige_tabeller` hvis det finnes.
 
 ```yaml
@@ -346,7 +349,7 @@ jobs:
     permissions: { contents: read }
 ```
 
-Én jobb per miljø (stg/prd). Valgfrie inputs: `config-file`, `working-directory`, `hopp-over` (kommaseparerte kind), `runs-on`, `environment`.
+Én jobb per miljø (stg/prd). Valgfrie inputs: `config-file`, `working-directory`, `hopp-over` (kommaseparerte kind), `tillatte-mfa-faktorer`, `runs-on`, `environment`.
 Tokenet kan ligge som environment-secret: sett `environment: prd` og send `SUPABASE_LIVE_DRIFT_TOKEN: ${{ secrets.SUPABASE_LIVE_DRIFT_TOKEN }}` med navn
 (miljø-secrets når jobben bare hvis kalleren sender dem med navn). Tom `environment` (standard) betyr ingen environment, så eksisterende kallere er uendret.
 Rødt betyr nye funn: rett opp med en migrasjon, ikke ved å utvide unntakene. Selvtest: `bash tests/live-drift.test.sh`
