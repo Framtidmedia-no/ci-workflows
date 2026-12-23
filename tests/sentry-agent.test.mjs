@@ -59,6 +59,14 @@ test('sentry-repoer.json: alle Gange-Rolv-slugs og alt i Gange-Rolv-AS står ute
   }
 })
 
+test('sentry-repoer.json: publify og publify-mobile sender ingenting til modellen (FRA-2919), men lukkes fortsatt ved merge', () => {
+  for (const slug of ['publify', 'publify-mobile']) {
+    assert.equal(KART[slug].agent, false, slug)
+    assert.equal(KART[slug].lukk, true, slug)
+    assert.equal(finnRepo(slug, KART), null, slug)
+  }
+})
+
 test('sentry-repoer.json: framtid-crm-mal har eget prosjekt og peker på malen, ikke Framtid-CRM', () => {
   // Hendelsene fra malen havnet i prosjektet framtid-crm og ble laget som saker mot Framtid-CRM (FRA-2667).
   assert.equal(finnRepo('framtid-crm-mal', KART)?.repo, 'Framtidmedia-no/framtid-crm-mal')
@@ -66,7 +74,7 @@ test('sentry-repoer.json: framtid-crm-mal har eget prosjekt og peker på malen, 
 })
 
 test('sentry-repoer.json: hver rad har gyldig form, og automerge bare i Framtidmedia-no', () => {
-  const tillatt = new Set(['repo', 'agent', 'automerge', 'test', 'kilde', 'ci_trygg', 'merknad'])
+  const tillatt = new Set(['repo', 'agent', 'automerge', 'test', 'kilde', 'ci_trygg', 'lukk', 'merknad'])
   for (const [slug, rad] of Object.entries(KART)) {
     assert.match(slug, /^[a-z0-9-]+$/)
     for (const k of Object.keys(rad)) assert.ok(tillatt.has(k), `${slug}: ukjent felt ${k}`)
@@ -81,6 +89,7 @@ test('sentry-repoer.json: hver rad har gyldig form, og automerge bare i Framtidm
       assert.ok(rad.agent, `${slug}: automerge krever agent`)
       assert.ok(rad.repo.startsWith('Framtidmedia-no/'), `${slug}: automerge bare i Framtidmedia-no`)
     }
+    if ('lukk' in rad) assert.ok(rad.lukk === true && !rad.agent && rad.repo, `${slug}: lukk er bare for rader med repo og uten agent`)
     if (!rad.agent && rad.repo === null) assert.ok(rad.merknad, `${slug}: rad uten repo må ha merknad`)
   }
 })
