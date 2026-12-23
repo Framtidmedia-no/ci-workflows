@@ -106,6 +106,15 @@ test('vurderLukk rører ikke saker fra andre repoer eller prosjekter uten agent'
   assert.equal(vurderLukk(sak({ project: undefined }), 'Framtidmedia-no/Framtid-CRM', kart).lukk, false)
 })
 
+test('vurderLukk lukker uten agent bare når raden har lukk === true (FRA-2919)', () => {
+  const uten = { 'framtid-crm': { repo: 'Framtidmedia-no/Framtid-CRM', agent: false, lukk: true } }
+  assert.equal(vurderLukk(sak(), 'Framtidmedia-no/Framtid-CRM', uten).lukk, true)
+  assert.equal(vurderLukk(sak(), 'Framtidmedia-no/Somify', uten).lukk, false)
+  for (const lukk of [undefined, false, 'true', 1]) {
+    assert.equal(vurderLukk(sak(), 'Framtidmedia-no/Framtid-CRM', { 'framtid-crm': { ...uten['framtid-crm'], lukk } }).lukk, false, String(lukk))
+  }
+})
+
 test('vurderLukk hopper over saker som allerede er løst eller ignorert', () => {
   assert.match(vurderLukk(sak({ status: 'resolved' }), 'Framtidmedia-no/Framtid-CRM', kart).grunn, /allerede løst/)
   assert.match(vurderLukk(sak({ status: 'ignored' }), 'Framtidmedia-no/Framtid-CRM', kart).grunn, /ignored/)

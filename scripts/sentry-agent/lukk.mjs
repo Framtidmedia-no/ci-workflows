@@ -82,11 +82,12 @@ export function sentryIderForSaker(saker, org) {
   return ut.slice(0, MAKS_SAKER)
 }
 
-/** Skal saken markeres løst fra dette repoet? Bare uløste saker fra et agent-prosjekt som peker på repoet. */
+/** Skal saken markeres løst fra dette repoet? Bare uløste saker fra et agent- eller lukk-prosjekt som peker på repoet. */
 export function vurderLukk(issue, repo, kart) {
   if (!issue || typeof issue !== 'object') return { lukk: false, grunn: 'Fant ikke Sentry-saken' }
   const slug = issue.project?.slug
-  const rad = finnRepo(slug, kart)
+  // «lukk: true» gir lukking ved merge for et prosjekt uten agent. Lukkingen bruker ingen modell (FRA-2919).
+  const rad = finnRepo(slug, kart) ?? (kart && Object.hasOwn(kart, slug ?? '') && kart[slug].lukk === true && typeof kart[slug].repo === 'string' ? kart[slug] : null)
   if (!rad) return { lukk: false, grunn: `Prosjektet «${slug ?? 'ukjent'}» har ingen agent i sentry-repoer.json` }
   if (typeof repo !== 'string' || rad.repo.toLowerCase() !== repo.toLowerCase()) {
     return { lukk: false, grunn: `${slug} hører til ${rad.repo}, ikke ${repo}` }
