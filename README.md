@@ -251,6 +251,11 @@ feiler framtid-security sin CI. Selvtest: `bash tests/supabase-drift.test.sh`, `
 
 ## supabase-start-portsikker / supabase-stopp-portsikker — `supabase start` på delte runnere (FRA-2339)
 
+**Image-register:** start-actionen henter Supabase-images fra `ghcr.io` (anonyme kall mot `public.ecr.aws` avvises med «Data limit
+exceeded») og skriver `SUPABASE_INTERNAL_IMAGE_REGISTRY` til `GITHUB_ENV`, så `supabase test db` og `db lint` senere i jobben bruker det
+samme. En verdi jobben alt har satt, beholdes. Actionen kan ikke lese `vars`, så for å kunne bytte register uten ny SHA-pin sender
+kalleren `image-registry: ${{ vars.SUPABASE_IMAGE_REGISTRY }}`.
+
 To composite actions for repoenes egne Supabase-jobber (database-/integrasjonstester, E2E) på de delte, persistente
 runnerne (framtid-ci-2/-3, én Docker-daemon). Standard `supabase start` binder faste porter (54321/54322 ...) og navngir containere,
 nettverk og volumer etter `project_id`, så to samtidige jobber kolliderer. Actionene er samme logikk som `supabase-test.yml` bruker

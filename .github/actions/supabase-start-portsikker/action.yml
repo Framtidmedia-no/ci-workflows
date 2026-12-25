@@ -36,6 +36,12 @@ inputs:
     description: Antall start-forsøk (nye porter for hvert) ved portkollisjon
     required: false
     default: '3'
+  image-registry:
+    description: >-
+      Register for Supabase-images. Tom = SUPABASE_INTERNAL_IMAGE_REGISTRY fra jobben, ellers ghcr.io. Composite-actions kan ikke
+      lese vars, så send GitHub-variabelen SUPABASE_IMAGE_REGISTRY hit for å kunne bytte register uten ny SHA-pin.
+    required: false
+    default: ''
 
 outputs:
   project-id:
@@ -91,5 +97,6 @@ runs:
       env:
         SB_EKSKLUDER: ${{ inputs.ekskluder }}
         SB_FORSOK: ${{ inputs.forsok }}
+        SB_IMAGE_REGISTRY: ${{ inputs.image-registry }}
       run: |
         bash "$GITHUB_ACTION_PATH/start.sh"

@@ -47,7 +47,9 @@ bestatt "opprydding kjører i always()"
 reg="SUPABASE_INTERNAL_IMAGE_REGISTRY: \${{ vars.SUPABASE_IMAGE_REGISTRY || 'ghcr.io' }}"
 jobb() { awk -v j="  $2:" '$0 == j {f=1; next} f && /^  [a-zA-Z0-9_-]+:/ {f=0} f' "$1"; }
 jobb "$WF" pgtap | grep -F "      $reg" >/dev/null || feil "pgtap-jobben i supabase-test.yml setter ikke image-registeret på jobbnivå"
-jobb "$RAD/.github/workflows/selvtest-supabase.yml" action-fixture | grep -F "      $reg" >/dev/null || feil "action-fixture i selvtest-supabase.yml setter ikke image-registeret på jobbnivå"
+# action-fixture skal IKKE sette det selv: den beviser at start-actionen gjør det (også for senere steg).
+! jobb "$RAD/.github/workflows/selvtest-supabase.yml" action-fixture | grep -E '^ +SUPABASE_INTERNAL_IMAGE_REGISTRY:' >/dev/null || feil "action-fixture setter image-registeret selv og tester dermed ikke actionen"
+grep -qF 'SB_IMAGE_REGISTRY: ${{ inputs.image-registry }}' "$A_START" || feil "start-actionen sender ikke image-registry-input til start.sh"
 bestatt "jobbene som starter Supabase bruker ghcr.io (kan overstyres med vars.SUPABASE_IMAGE_REGISTRY)"
 
 # --- falske kommandoer
@@ -55,6 +57,7 @@ mkdir -p "$TMP/bin"
 cat > "$TMP/bin/supabase" <<'FAKE'
 #!/usr/bin/env bash
 echo "supabase $*" >> "$LOGG"
+[ "$1" != start ] || echo "${SUPABASE_INTERNAL_IMAGE_REGISTRY:-}" > "$LOGG.reg"
 if [ "$1" = --version ]; then echo "${FAKE_VERSJON:-3.4.0}"; exit 0; fi
 if [ "$1" = status ]; then
   [ -z "${UTEN_NOKLER:-}" ] || exit 0
@@ -88,7 +91,7 @@ lag_prosjekt() { # $1 = navn, config fra stdin
 kjor_start() { # $1 = prosjekt, $2 = antall feil før start lykkes
   : > "$TMP/logg"; rm -f "$TMP/teller"; : > "$TMP/gh_env"
   : > "$TMP/gh_utdata"
-  ( cd "$TMP/$1" && PATH="$TMP/bin:$PATH" LOGG="$TMP/logg" TMP_TELLER="$TMP/teller" FEIL_FOR_START="${2:-0}" GITHUB_OUTPUT="$TMP/gh_utdata" \
+  ( cd "$TMP/$1" && SUPABASE_INTERNAL_IMAGE_REGISTRY="${KALLER_REG:-}" SB_IMAGE_REGISTRY="${INPUT_REG:-}" PATH="$TMP/bin:$PATH" LOGG="$TMP/logg" TMP_TELLER="$TMP/teller" FEIL_FOR_START="${2:-0}" GITHUB_OUTPUT="$TMP/gh_utdata" \
     SB_EKSKLUDER="${EKSKLUDER-studio,imgproxy,vector,edge-runtime,logflare,supavisor,mailpit,postgres-meta}" SB_FORSOK="${FORSOK:-3}" \
     GITHUB_REPOSITORY="${REPO:-Framtidmedia-no/Norbruk}" RUNNER_NAME="${RUNNER:-framtid-ci-2-e1}" GITHUB_RUN_ID="${RUNID:-123}" GITHUB_RUN_ATTEMPT="${ATT:-2}" GITHUB_ENV="$TMP/gh_env" RUNNER_TEMP="$TMP" \
     bash "$TMP/start.sh" ) > "$TMP/ut" 2>&1
@@ -315,6 +318,16 @@ T
 UTEN_NOKLER=1 kjor_start i && feil "auth enabled = true uten nøkler skulle feilet"
 grep -q 'anon- og service_role-nøkkel' "$TMP/ut" || feil "mangler feilmelding for auth på"
 bestatt "auth av: nøklene kreves ikke og står tomme; auth på (også eksplisitt): nøklene kreves fortsatt"
+
+# --- 6g. image-register: ghcr.io som standard, for selve starten og for senere steg (GITHUB_ENV). Kallerens verdi vinner over input.
+reg_sett() { # $1 = forventet verdi, $2 = tilfelle
+  [ "$(cat "$TMP/logg.reg")" = "$1" ] || feil "$2: supabase start så «$(cat "$TMP/logg.reg")», ventet $1"
+  [ "$(sed -n 's/^SUPABASE_INTERNAL_IMAGE_REGISTRY=//p' "$TMP/gh_env")" = "$1" ] || feil "$2: GITHUB_ENV mangler SUPABASE_INTERNAL_IMAGE_REGISTRY=$1"
+}
+kjor_start e || feil "start feilet (standardregister)"; reg_sett ghcr.io "uten noe satt"
+INPUT_REG=speil.example kjor_start e || feil "start feilet (input)"; reg_sett speil.example "input image-registry"
+KALLER_REG=kaller.example INPUT_REG=speil.example kjor_start e || feil "start feilet (kallerens verdi)"; reg_sett kaller.example "kallerens verdi"
+bestatt "image-register: ghcr.io som standard, input og kallerens verdi kan overstyre"
 
 # --- 7. config.toml mangler: tydelig feil
 rm -rf "${TMP:?}/d"; mkdir -p "$TMP/d/supabase"
