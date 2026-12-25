@@ -7,7 +7,7 @@ cfg=supabase/config.toml
 forsok_maks="${SB_FORSOK:-3}"
 case "$forsok_maks" in ''|*[!0-9]*) echo "::error::forsok må være et positivt heltall"; exit 1 ;; esac
 [ "$forsok_maks" -ge 1 ] || { echo "::error::forsok må være minst 1"; exit 1; }
-# Images hentes fra ghcr.io: anonyme kall mot public.ecr.aws avvises på egne runnere («Data limit exceeded»).
+# Images hentes fra ghcr.io: anonyme kall mot AWS ECR avvises på egne runnere («Data limit exceeded»).
 # Rekkefølge: verdien jobben alt har, så input image-registry, så ghcr.io. GITHUB_ENV dekker `supabase test db`/`db lint` senere i jobben.
 export SUPABASE_INTERNAL_IMAGE_REGISTRY="${SUPABASE_INTERNAL_IMAGE_REGISTRY:-${SB_IMAGE_REGISTRY:-ghcr.io}}"
 echo "SUPABASE_INTERNAL_IMAGE_REGISTRY=$SUPABASE_INTERNAL_IMAGE_REGISTRY" >> "$GITHUB_ENV"
