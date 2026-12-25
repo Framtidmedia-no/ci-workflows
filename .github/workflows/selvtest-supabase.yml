@@ -60,8 +60,6 @@ jobs:
     # hostet: Må på GitHub: tester start-/stopp-actionene for portsikkerhet på en hostet engangsrunner (FRA-2460).
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      SUPABASE_INTERNAL_IMAGE_REGISTRY: ${{ vars.SUPABASE_IMAGE_REGISTRY || 'ghcr.io' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -74,6 +72,13 @@ jobs:
         uses: ./.github/actions/supabase-start-portsikker
         with:
           working-directory: tests/fixtures/gronn
+          image-registry: ${{ vars.SUPABASE_IMAGE_REGISTRY }}
+      - name: Senere steg bruker samme image-register
+        env:
+          FORVENTET: ${{ vars.SUPABASE_IMAGE_REGISTRY || 'ghcr.io' }}
+        run: |
+          [ "${SUPABASE_INTERNAL_IMAGE_REGISTRY:-}" = "$FORVENTET" ] || { echo "::error::image-registeret er ikke satt for senere steg"; exit 1; }
+          echo "OK: images hentes fra $SUPABASE_INTERNAL_IMAGE_REGISTRY"
       - name: Outputs og miljøvariabler stemmer med den kjørende stacken
         env:
           UT_API_URL: ${{ steps.supabase.outputs.api-url }}
