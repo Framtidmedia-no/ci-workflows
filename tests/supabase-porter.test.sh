@@ -43,6 +43,13 @@ bestatt "runs-on har hele FRA-2060-vakten og vars.CI_RUNS_ON-fallback"
 grep -A2 'Rydd opp Supabase-containere' "$WF" | grep -q 'if: ${{ always() }}' || feil "opprydding mangler if: always()"
 bestatt "opprydding kjører i always()"
 
+# --- 1c. jobbene som starter Supabase henter images fra ghcr.io, ikke anonymt fra ECR («Data limit exceeded» på egne runnere)
+reg="SUPABASE_INTERNAL_IMAGE_REGISTRY: \${{ vars.SUPABASE_IMAGE_REGISTRY || 'ghcr.io' }}"
+jobb() { awk -v j="  $2:" '$0 == j {f=1; next} f && /^  [a-zA-Z0-9_-]+:/ {f=0} f' "$1"; }
+jobb "$WF" pgtap | grep -F "      $reg" >/dev/null || feil "pgtap-jobben i supabase-test.yml setter ikke image-registeret på jobbnivå"
+jobb "$RAD/.github/workflows/selvtest-supabase.yml" action-fixture | grep -F "      $reg" >/dev/null || feil "action-fixture i selvtest-supabase.yml setter ikke image-registeret på jobbnivå"
+bestatt "jobbene som starter Supabase bruker ghcr.io (kan overstyres med vars.SUPABASE_IMAGE_REGISTRY)"
+
 # --- falske kommandoer
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/supabase" <<'FAKE'

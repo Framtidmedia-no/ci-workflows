@@ -130,6 +130,12 @@ jobs:
     # sentry/*, fork, bot-kontoer, avhengighetsbrancher, ubeskyttede refs og ukjente hendelser blir på GitHub.
     runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(inputs.runs-on || vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 20
+    # Egne runnere henter fra public.ecr.aws anonymt og avvises med «Data limit exceeded», så images hentes fra ghcr.io.
+    # Settes på jobbnivå: `supabase test db` og `db lint` henter også images. Når variabelen er satt, bruker CLI-en bare
+    # dette ene registeret (ingen reserve til ECR eller Docker Hub). Er ghcr.io nede: sett GitHub-variabelen
+    # SUPABASE_IMAGE_REGISTRY (org eller repo), så byttes registeret uten ny SHA-pin.
+    env:
+      SUPABASE_INTERNAL_IMAGE_REGISTRY: ${{ vars.SUPABASE_IMAGE_REGISTRY || 'ghcr.io' }}
     defaults:
       run:
         working-directory: ${{ inputs.working-directory }}
