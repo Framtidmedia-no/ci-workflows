@@ -52,6 +52,8 @@ const LESBARE = {
   'store bokstaver': "INSERT INTO TESTS_SKJEMAER VALUES ('crm') ON CONFLICT DO NOTHING;",
   'skjemakvalifisert og sitert': `insert into pg_temp."tests_skjemaer" ("skjema") values ('crm');`,
   'privat liste med konfliktmål': "insert into tests_private_skjemaer (skjema) values\n  ('crm') -- jobbkø\non conflict (skjema) do nothing;",
+  'blokkommentar rett foran': "/* godkjent; se sak */\ninsert into tests_skjemaer values ('crm');",
+  'blokkommentar i setningen': "insert /* x */ into/**/tests_skjemaer values ('crm') /* y */;",
   'med create table foran': "create temp table if not exists tests_skjemaer (skjema text primary key);\ninsert into tests_skjemaer values ('crm');",
 }
 for (const [navn, konfig] of Object.entries(LESBARE)) {
@@ -68,7 +70,6 @@ const ULESELIGE = {
   'select i stedet for values': "insert into tests_skjemaer select 'crm';",
   'annen kolonne enn skjema': "insert into tests_skjemaer (navn) values ('crm');",
   'to kolonner': "insert into tests_skjemaer values ('crm', 'x');",
-  'blokkommentar i setningen': "insert /* x */ into tests_skjemaer values ('crm');",
   'returning etter values': "insert into tests_private_skjemaer values ('crm') returning *;",
   'create table as': "create temp table tests_skjemaer as select 'crm'::text as skjema;",
   'do-blokk': "do $$ begin insert into tests_skjemaer values ('crm'); end $$;",
@@ -176,4 +177,11 @@ test('utkommentert skjemaliste teller ikke', async () => {
   const { kode, ut } = await kjor("insert into tests_skjemaer values ('crm');\n/* x; insert into tests_skjemaer values ('borte'); */")
   assert.equal(kode, 0, ut)
   assert.match(ut, /Sjekker skjemaene: public, crm\n/)
+})
+
+test('unntak teller: blokkommentar rett foran insert', async () => {
+  funn = [{ kind: 'rls_av', skjema: 'public', navn: 'public.x', detalj: '' }]
+  const { kode, ut } = await kjor("/* godkjent /* av Frank */; */ insert into tests_rls_unntak values ('x') on conflict do nothing;")
+  funn = []
+  assert.equal(kode, 0, ut)
 })

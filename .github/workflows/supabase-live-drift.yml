@@ -279,7 +279,7 @@ jobs:
           }
           const unntak = Object.fromEntries(Object.keys(KOLONNER).map((k) => [k, []]))
           // Deler konfigen i setninger slik psql leser den, i stedet for å lete med regex. Semikolon i strenger og kommentarer
-          // deler ikke. Kommentarer fjernes (blokkommentar og dollarsitat blir markøren §, så innholdet aldri teller som SQL).
+          // deler ikke. Kommentarer fjernes (blokkommentar blir mellomrom, dollarsitat markøren §, så innholdet aldri teller som SQL).
           // Alt uvanlig (uavsluttet, $ rett etter et navn) gir en feil i stedet for en gjetning.
           const NAVNETEGN = /[A-Za-z0-9_$\u0080-\uffff]/
           const DOLLAR = /^\$(?:[A-Za-z_\u0080-\uffff][A-Za-z0-9_\u0080-\uffff]*)?\$/
@@ -303,7 +303,8 @@ jobs:
                   if (par === '/*') { dybde++; i += 2 } else if (par === '*/') { dybde--; i += 2 } else i++
                 }
                 if (dybde > 0) return { feil: 'en blokkommentar uten slutt' }
-                ta(' § ', ' ')
+                // PostgreSQL leser en kommentar som mellomrom. Innholdet tas aldri med.
+                ta(' ')
               } else if (tegn === "'" || tegn === '"') {
                 let slutt = i + 1
                 for (;;) {
