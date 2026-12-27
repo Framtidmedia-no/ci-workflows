@@ -85,3 +85,22 @@ test('stopper: ugyldig skjemanavn når ikke SQL', async () => {
   assert.equal(kode, 1, ut)
   assert.match(ut, /Ugyldig skjemanavn/)
 })
+
+// Live-sjekken leser bare hovedfila. En include ville gitt færre skjemaer uten feil, så den stopper jobben.
+const METAKOMMANDOER = {
+  '\\ir alene': '\\ir skjemaer.sqlinc',
+  '\\i etter SQL på samme linje': "select 1 \\i skjemaer.sqlinc",
+  '\\include_relative etter streng med --': "select '--'; \\include_relative skjemaer.sqlinc",
+}
+for (const [navn, konfig] of Object.entries(METAKOMMANDOER)) {
+  test(`stopper: ${navn}`, async () => {
+    const { kode, ut } = await kjor(konfig)
+    assert.equal(kode, 1, ut)
+    assert.match(ut, /psql-kommando/)
+  })
+}
+
+test('leses: backslash i en ren kommentarlinje stopper ikke', async () => {
+  const { kode, ut } = await kjor("-- synkes ikke, se \\ir i testene\ninsert into tests_skjemaer values ('crm');")
+  assert.equal(kode, 0, ut)
+})

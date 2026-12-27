@@ -7,7 +7,7 @@
 #
 # Sjekker (kind i utskriften):
 #   skjema_mangler             skjema fra _config.sqlinc som ikke finnes i databasen (ellers ville sjekken vært stille grønn)
-#   anon_default_acl           standardrettigheter for anon i de sjekkede skjemaene for rollen postgres (baseline mangler eller er drevet)
+#   anon_default_acl           standardrettigheter anon får (direkte, PUBLIC eller via grupperolle) fra rollen postgres (baseline mangler eller er drevet)
 #   anon_kan_kjore_funksjon    anon har EXECUTE på funksjon i et sjekket skjema utenfor allowlisten
 #   rls_av                     tabell (også partisjon) uten RLS
 #   anon_kan_endre             anon kan skrive til tabell/visning/sekvens
@@ -152,8 +152,9 @@ jobs:
             select c.oid, c.relkind, c.relrowsecurity, n.nspname, c.relname
             from pg_class c join pg_namespace n on n.oid = c.relnamespace
             where n.nspname in (select navn from skj)
-              or (c.relispartition and pg_partition_root(c.oid) in (
-                select r.oid from pg_class r join pg_namespace rn on rn.oid = r.relnamespace where rn.nspname in (select navn from skj)))
+              or (c.relispartition and exists (
+                select 1 from pg_partition_ancestors(c.oid) a
+                join pg_class r on r.oid = a.relid join pg_namespace rn on rn.oid = r.relnamespace where rn.nspname in (select navn from skj)))
           ),
           anon as (select oid from pg_roles where rolname = 'anon'),
           ext as (select objid from pg_depend where deptype = 'e'),
@@ -167,13 +168,16 @@ jobs:
           select 'skjema_mangler' as kind, skj.navn as skjema, skj.navn as navn, 'oppgitt i _config.sqlinc, finnes ikke i databasen' as detalj
           from skj where not exists (select 1 from pg_namespace n where n.nspname = skj.navn)
           union all
-          select 'anon_default_acl', n.nspname,
-            format('standard for %s i %s (eier %s)', case d.defaclobjtype when 'r' then 'tabeller' when 'S' then 'sekvenser' when 'f' then 'funksjoner' else d.defaclobjtype::text end, n.nspname, pg_get_userbyid(d.defaclrole)),
+          select 'anon_default_acl', coalesce(n.nspname, '*'),
+            format('standard for %s i %s (eier %s)', case d.defaclobjtype when 'r' then 'tabeller' when 'S' then 'sekvenser' when 'f' then 'funksjoner' else d.defaclobjtype::text end, coalesce(n.nspname, 'alle skjemaer'), pg_get_userbyid(d.defaclrole)),
             string_agg(distinct a.privilege_type, ',') as detalj
           from pg_default_acl d
-          join pg_namespace n on n.oid = d.defaclnamespace
+          left join pg_namespace n on n.oid = d.defaclnamespace
           cross join lateral aclexplode(d.defaclacl) a
-          where n.nspname in (select navn from skj) and pg_get_userbyid(d.defaclrole) = 'postgres' and a.grantee = (select oid from anon)
+          -- Også globale standardrettigheter for tabeller og sekvenser, og PUBLIC og grupperoller anon arver fra.
+          where (n.nspname in (select navn from skj) or (d.defaclnamespace = 0 and d.defaclobjtype in ('r', 'S')))
+            and pg_get_userbyid(d.defaclrole) = 'postgres'
+            and case when a.grantee = 0 then true else pg_has_role('anon', a.grantee, 'usage') end
           group by d.defaclobjtype, d.defaclrole, n.nspname
           union all
           select 'anon_kan_kjore_funksjon', sig.nspname, sig.sig, ''
@@ -266,7 +270,14 @@ jobs:
           const unntak = Object.fromEntries(Object.keys(KOLONNER).map((k) => [k, []]))
           const konfig = path.join(env.WORKDIR || '.', env.CONFIG_FILE || '')
           if (env.CONFIG_FILE && fs.existsSync(konfig)) {
-            const tekst = fs.readFileSync(konfig, 'utf8').split('\n').map((l) => l.replace(/--.*$/, '')).join('\n')
+            const linjer = fs.readFileSync(konfig, 'utf8').split('\n')
+            // Live-sjekken leser bare denne fila. En include (\ir) eller annen psql-kommando ville gitt færre skjemaer uten varsel.
+            // Sjekkes på råteksten utenom rene kommentarlinjer, så en streng med -- ikke kan skjule kommandoen.
+            if (linjer.some((l) => !/^\s*--/.test(l) && l.includes('\\'))) {
+              console.error(`::error::${env.CONFIG_FILE} har en psql-kommando eller backslash (f.eks. \\ir). Live-sjekken følger den ikke. Skriv listene og unntakene direkte i fila.`)
+              process.exit(1)
+            }
+            const tekst = linjer.map((l) => l.replace(/--.*$/, '')).join('\n')
             // Tabellnavnet kan stå med store bokstaver, skjema foran og anførselstegn.
             const IDENT = '(?:"[^"]*"|[a-z_][a-z0-9_$]*)'
             const INSERT = new RegExp(`^\\s*insert\\s+into\\s+(?:${IDENT}\\s*\\.\\s*)?"?(tests_[a-z_]+)"?\\s*(?:\\(([^)]*)\\)\\s*)?values(?![a-z_])([\\s\\S]*)$`, 'i')
