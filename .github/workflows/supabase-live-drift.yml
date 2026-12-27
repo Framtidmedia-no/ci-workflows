@@ -180,6 +180,16 @@ jobs:
             and case when a.grantee = 0 then true else pg_has_role('anon', a.grantee, 'usage') end
           group by d.defaclobjtype, d.defaclrole, n.nspname
           union all
+          -- Global standard for funksjoner. PUBLIC har EXECUTE innebygd uten rad i pg_default_acl, derfor acldefault som
+          -- reserve. baseline.sql trekker den tilbake globalt; et per-skjema-revoke kan ikke gjøre det.
+          select 'anon_default_acl', '*', 'standard for funksjoner i alle skjemaer (eier postgres)', string_agg(distinct a.privilege_type, ',')
+          from aclexplode(coalesce(
+            (select d.defaclacl from pg_default_acl d
+              where d.defaclrole = (select oid from pg_roles where rolname = 'postgres') and d.defaclnamespace = 0 and d.defaclobjtype = 'f'),
+            acldefault('f', (select oid from pg_roles where rolname = 'postgres')))) a
+          where case when a.grantee = 0 then true else pg_has_role('anon', a.grantee, 'usage') end
+          having count(*) > 0
+          union all
           select 'anon_kan_kjore_funksjon', sig.nspname, sig.sig, ''
           from sig
           where sig.nspname in (select navn from skj) and has_function_privilege('anon', sig.oid, 'EXECUTE')
@@ -270,14 +280,16 @@ jobs:
           const unntak = Object.fromEntries(Object.keys(KOLONNER).map((k) => [k, []]))
           const konfig = path.join(env.WORKDIR || '.', env.CONFIG_FILE || '')
           if (env.CONFIG_FILE && fs.existsSync(konfig)) {
-            const linjer = fs.readFileSync(konfig, 'utf8').split('\n')
+            const raa = fs.readFileSync(konfig, 'utf8')
+            // Strenger, siterte navn, dollarsitat og kommentarer leses som hele enheter, så -- i en streng ikke er en kommentar
+            // og et anførselstegn i en kommentar ikke starter en streng.
+            const SQL_ENHET = /'(?:[^']|'')*'|"(?:[^"]|"")*"|(\$(?:[A-Za-z_]\w*)?\$)[\s\S]*?\1|--[^\n]*|\/\*[\s\S]*?\*\//g
             // Live-sjekken leser bare denne fila. En include (\ir) eller annen psql-kommando ville gitt færre skjemaer uten varsel.
-            // Sjekkes på råteksten utenom rene kommentarlinjer, så en streng med -- ikke kan skjule kommandoen.
-            if (linjer.some((l) => !/^\s*--/.test(l) && l.includes('\\'))) {
+            if (raa.replace(SQL_ENHET, (e) => (e.startsWith('--') || e.startsWith('/*') ? ' ' : e)).includes('\\')) {
               console.error(`::error::${env.CONFIG_FILE} har en psql-kommando eller backslash (f.eks. \\ir). Live-sjekken følger den ikke. Skriv listene og unntakene direkte i fila.`)
               process.exit(1)
             }
-            const tekst = linjer.map((l) => l.replace(/--.*$/, '')).join('\n')
+            const tekst = raa.replace(SQL_ENHET, (e) => (e.startsWith('--') ? '' : e))
             // Tabellnavnet kan stå med store bokstaver, skjema foran og anførselstegn.
             const IDENT = '(?:"[^"]*"|[a-z_][a-z0-9_$]*)'
             const INSERT = new RegExp(`^\\s*insert\\s+into\\s+(?:${IDENT}\\s*\\.\\s*)?"?(tests_[a-z_]+)"?\\s*(?:\\(([^)]*)\\)\\s*)?values(?![a-z_])([\\s\\S]*)$`, 'i')

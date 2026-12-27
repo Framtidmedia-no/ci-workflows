@@ -104,3 +104,29 @@ test('leses: backslash i en ren kommentarlinje stopper ikke', async () => {
   const { kode, ut } = await kjor("-- synkes ikke, se \\ir i testene\ninsert into tests_skjemaer values ('crm');")
   assert.equal(kode, 0, ut)
 })
+
+// Kommentarer fjernes før vakten, men bare ekte kommentarer: en streng eller blokkommentar kan ikke skjule en include.
+const KOMMENTARER = {
+  'etter en gyldig insert på samme linje': "insert into tests_skjemaer values ('crm'); -- se \\ir i pgTAP",
+  'i blokkommentar etter setningen': "insert into tests_skjemaer values ('crm');\n/* bruk ikke \\ir her */",
+}
+for (const [navn, konfig] of Object.entries(KOMMENTARER)) {
+  test(`leses: backslash i kommentar ${navn}`, async () => {
+    const { kode, ut } = await kjor(konfig)
+    assert.equal(kode, 0, ut)
+    assert.match(ut, /Sjekker skjemaene: public, crm\n/)
+  })
+}
+const SKJULT = {
+  "apostrof i blokkommentar foran streng med --": "/* ' */ select '--'; \\ir skjemaer.sqlinc",
+  'dollarsitert streng med --': "select $$ -- $$; \\ir skjemaer.sqlinc",
+  'identifikator med --': 'select 1 as "a--b"; \\ir skjemaer.sqlinc',
+  'blokkommentar med --': "/* -- */ \\ir skjemaer.sqlinc",
+}
+for (const [navn, konfig] of Object.entries(SKJULT)) {
+  test(`stopper: include etter ${navn}`, async () => {
+    const { kode, ut } = await kjor(konfig)
+    assert.equal(kode, 1, ut)
+    assert.match(ut, /psql-kommando/)
+  })
+}
