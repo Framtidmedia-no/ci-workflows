@@ -50,7 +50,7 @@ forvent() { # forvent <navn> <exit> [tekst som skal stå i utskriften]
   local navn="$1" forventet="$2" tekst="${3:-}" ut rc
   ut="$(kjor)"; rc=$?
   if [ "$rc" != "$forventet" ]; then echo "$ut" | tail -15 >&2; feil "$navn: exit $rc, forventet $forventet"; fi
-  if [ -n "$tekst" ] && ! grep -qF -- "$tekst" <<<"$ut"; then echo "$ut" | tail -15 >&2; feil "$navn: mangler «$tekst» i utskriften"; fi
+  if [ -n "$tekst" ] && ! grep -qF -- "$tekst" <<<"$ut"; then echo "$ut" | tail -15 >&2; feil "$navn: mangler «${tekst}» i utskriften"; fi
   echo "  ok ($rc): $navn"; ok=$((ok+1))
 }
 bryt() { # bryt <navn> <forventet tekst> <sql som bryter> <sql som retter>
@@ -112,6 +112,67 @@ sql "insert into public.offentlige_tabeller values ('ref', 'Delt referanseliste,
 forvent "registrert tabell er unntatt" 0 "1 fra offentlige_tabeller"
 bryt "skrivepolicy med true på registrert tabell" "using_true: public.ref: skriv" "create policy skriv on public.ref for insert to authenticated with check (true)" "drop policy skriv on public.ref"
 
+echo "== Flere skjemaer (FRA-2454): skjemaene i _config.sqlinc sjekkes, og unntak matcher på (skjema, navn)"
+sql "delete from public.ordre; create schema crm; grant usage on schema crm to anon, authenticated; create schema crm_privat; create schema crm_del"
+sql "create table crm.kategori (id int); alter table crm.kategori enable row level security"
+sql "create table public.kategori (id int); alter table public.kategori enable row level security"
+SKJ="insert into tests_skjemaer values ('public'), ('crm'), ('crm_del') on conflict do nothing;
+insert into tests_private_skjemaer values ('crm_privat') on conflict do nothing;"
+KONF="$SKJ" forvent "rene ekstra skjemaer er grønne" 0 "OK: ingen nye funn"
+sql "create table crm.apen (id int)"
+KONF="" forvent "uten oppgitte skjemaer sjekkes bare public" 0 "OK: ingen nye funn"
+KONF="$SKJ" forvent "tabell uten RLS i crm" 1 "rls_av: crm.apen"
+KONF="$SKJ
+insert into tests_rls_unntak values ('apen') on conflict do nothing;" forvent "unntak uten skjema gjelder bare public" 1 "rls_av: crm.apen"
+KONF="$SKJ
+insert into tests_rls_unntak values ('apen', 'crm') on conflict do nothing;" forvent "rls-unntak med skjema" 0 "OK: ingen nye funn"
+KONF="$SKJ
+insert into tests_rls_unntak (skjema, tabell) values ('crm', 'apen') on conflict do nothing;" forvent "kolonneliste i annen rekkefølge" 0 "OK: ingen nye funn"
+sql "drop table crm.apen; alter table public.kategori disable row level security"
+KONF="$SKJ
+insert into tests_rls_unntak values ('kategori', 'crm') on conflict do nothing;" forvent "crm-unntak fritar ikke public" 1 "rls_av: public.kategori"
+sql "alter table public.kategori enable row level security; create table crm_privat.jobb (id int)"
+KONF="$SKJ" forvent "tabell uten RLS i privat skjema" 1 "rls_av: crm_privat.jobb"
+sql "drop table crm_privat.jobb; grant insert on crm.kategori to anon"
+KONF="$SKJ" forvent "anon-skriv i crm" 1 "anon_kan_endre: crm.kategori"
+KONF="$SKJ
+insert into tests_anon_skriv_unntak values ('kategori') on conflict do nothing;" forvent "skrive-unntak uten skjema fritar ikke crm" 1 "anon_kan_endre: crm.kategori"
+KONF="$SKJ
+insert into tests_anon_skriv_unntak values ('kategori', 'crm') on conflict do nothing;" forvent "skrive-unntak med skjema" 0 "OK: ingen nye funn"
+sql "revoke insert on crm.kategori from anon; create policy alle on crm.kategori for select to authenticated using (true)"
+KONF="$SKJ
+insert into tests_using_true_unntak values ('kategori', 'SELECT') on conflict do nothing;" forvent "using(true)-unntak uten skjema fritar ikke crm" 1 "using_true: crm.kategori: alle"
+KONF="$SKJ
+insert into tests_using_true_unntak values ('kategori', 'SELECT', 'crm') on conflict do nothing;" forvent "using(true)-unntak med skjema" 0 "OK: ingen nye funn"
+sql "insert into public.offentlige_tabeller values ('kategori', 'Delt referanseliste, ikke kundedata.')"
+KONF="$SKJ" forvent "register uten skjemakolonne gjelder bare public" 1 "using_true: crm.kategori: alle"
+sql "alter table public.offentlige_tabeller add column skjema text not null default 'public'"
+KONF="$SKJ" forvent "register med skjema public fritar ikke crm" 1 "using_true: crm.kategori: alle"
+sql "update public.offentlige_tabeller set skjema = 'crm' where table_name = 'kategori'"
+KONF="$SKJ" forvent "register med skjema crm fritar" 0 "OK: ingen nye funn"
+sql "drop policy alle on crm.kategori"
+sqla "create foreign data wrapper selvtest_fdw; create server selvtest_srv foreign data wrapper selvtest_fdw; create foreign table crm.ft (id int) server selvtest_srv"
+sqla "grant insert on crm.ft to anon"
+KONF="$SKJ" forvent "anon-skriv på foreign table i crm" 1 "anon_kan_endre: crm.ft"
+sqla "drop foreign table crm.ft"
+sql "create function crm.apen_fn() returns int language sql security definer set search_path = '' as \$\$ select 1 \$\$; grant execute on function crm.apen_fn() to anon"
+KONF="$SKJ" forvent "anon-kjørbar funksjon i crm" 1 "anon_kan_kjore_funksjon: crm.apen_fn()"
+sql "drop function crm.apen_fn()"
+bryt_skj() { sql "$3"; KONF="$SKJ" forvent "$1 stopper" 1 "$2"; sql "$4"; KONF="$SKJ" forvent "$1 er borte igjen" 0 "OK: ingen nye funn"; }
+bryt_skj "anon default-ACL i crm" "anon_default_acl" "alter default privileges for role postgres in schema crm grant select on tables to anon" "alter default privileges for role postgres in schema crm revoke select on tables from anon"
+sql "create table crm.logg (id int) partition by range (id); alter table crm.logg enable row level security; create schema crm_gammel"
+bryt_skj "partisjon i uoppgitt skjema" "rls_av: crm_gammel.logg1" "create table crm_gammel.logg1 partition of crm.logg for values from (0) to (10)" "drop table crm_gammel.logg1"
+sql "drop table crm.logg; drop schema crm_gammel"
+KONF="insert into tests_skjemaer values ('crm') on conflict do nothing;" forvent "public sjekkes alltid live" 0 "OK: ingen nye funn"
+sql "alter table public.kategori disable row level security"
+KONF="insert into tests_skjemaer values ('crm') on conflict do nothing;" forvent "public sjekkes selv om lista mangler den" 1 "rls_av: public.kategori"
+sql "alter table public.kategori enable row level security"
+KONF="insert into tests_skjemaer values ('crmm') on conflict do nothing;" forvent "skjema som ikke finnes stopper" 1 "skjema_mangler: crmm"
+KONF="insert into tests_skjemaer values ('crm'') or (''1') on conflict do nothing;" forvent "ugyldig skjemanavn stopper" 1 "Ugyldig skjemanavn"
+KONF="insert into tests_skjemaer select 'crm';" forvent "uleselig skjemaliste stopper" 1 "Kunne ikke lese"
+sql "drop table public.kategori; drop schema crm cascade; drop schema crm_privat; drop schema crm_del; delete from public.offentlige_tabeller where table_name = 'kategori'; alter table public.offentlige_tabeller drop column skjema"
+sql "insert into public.ordre (eier, kunde) values (gen_random_uuid(), 'HEMMELIG-KUNDENAVN')"
+
 echo "== Utskriften har bare objektnavn, aldri radinnhold"
 sql "insert into public.ordre (eier, kunde) values (gen_random_uuid(), 'HEMMELIG-KUNDENAVN')"
 sql "grant insert on public.ordre to anon"
@@ -170,6 +231,15 @@ echo "  ok: kryptert/hash/tom flagges ikke, og ingen tokenverdi i utskrift"; ok=
 ut="$(KONF="insert into tests_tokenkolonne_unntak values ('integrasjon.access_token') on conflict do nothing; -- testunntak" UTVIDET=true kjor)"
 grep -q "token_klartekst: integrasjon.access_token" <<<"$ut" && feil "unntatt tokenkolonne ble flagget"
 echo "  ok: tokenkolonne-unntak gjenbrukes"; ok=$((ok+1))
+sql "create schema crm; create table crm.integrasjon (id int, access_token text); alter table crm.integrasjon enable row level security; insert into crm.integrasjon values (1, 'ya29.KLARTEKST-CRM-VERDI')"
+CRM_KONF="insert into tests_skjemaer values ('public'), ('crm') on conflict do nothing;"
+KONF="$CRM_KONF" UTVIDET=true forvent "token i klartekst i crm flagges" 0 "token_klartekst: crm.integrasjon.access_token"
+ut="$(KONF="$CRM_KONF
+insert into tests_tokenkolonne_unntak values ('crm.integrasjon.access_token') on conflict do nothing;" UTVIDET=true kjor)"
+grep -q "token_klartekst: crm.integrasjon.access_token" <<<"$ut" && feil "unntatt crm-tokenkolonne ble flagget"
+grep -q "KLARTEKST-CRM-VERDI" <<<"$ut" && feil "tokenverdi lekket til utskriften"
+echo "  ok: tokenkolonne-unntak med skjema"; ok=$((ok+1))
+sql "drop schema crm cascade"
 rm -f "$TMP/api/ssl.json"
 UTVIDET=true forvent "API-feil gir sjekk_feilet, ikke krasj" 0 "sjekk_feilet: ssl"
 # environment-input: tom streng (standard) = ingen environment, og scopet token har forrang uten å kreve SUPABASE_ACCESS_TOKEN.
