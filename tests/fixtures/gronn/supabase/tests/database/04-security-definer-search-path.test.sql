@@ -1,7 +1,7 @@
--- GENERERT – ikke rediger. Kilde: framtid-security@8d36dad47a2a (04-security-definer-search-path.test.sql, sha256: 777542e4461f09cf60c9b5b16630eaa777f1edfc6580448768e2ddd629da3874)
+-- GENERERT – ikke rediger. Kilde: framtid-security@aa2d4455dcd8 (04-security-definer-search-path.test.sql, sha256: 05f0e63777d9e3200e6c0321f38cf66c6a2af45ad6ea547faa9896f8ae29ec17)
 -- Endringer gjøres i Framtidmedia-no/framtid-security (sql/tests) og synkes med scripts/sync-sql.mjs.
 -- ---- framtid-security:start ----
--- Universell sikkerhetstest: alle SECURITY DEFINER-funksjoner i public har fast search_path.
+-- Universell sikkerhetstest: alle SECURITY DEFINER-funksjoner i sjekkede skjemaer (standard: public) har fast search_path.
 -- Uten det kan en bruker som kan lage objekter i et skjema tidligere i søkestien kapre kallet.
 -- Rett det med: alter function public.navn(args) set search_path = '';
 -- Skjemaer som sjekkes: tests_skjemaer i _config.sqlinc (tom = bare public) pluss tests_private_skjemaer (FRA-2445).
