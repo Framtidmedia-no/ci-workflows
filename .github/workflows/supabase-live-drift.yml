@@ -6,10 +6,11 @@
 # Mønster fra Mobile-Drift (auth-patterns-drift.yml + scripts/check-auth-patterns.ts).
 #
 # Sjekker (kind i utskriften):
-#   anon_default_acl           standardrettigheter for anon i public for rollen postgres (baseline mangler eller er drevet)
-#   anon_kan_kjore_funksjon    anon har EXECUTE på funksjon i public utenfor allowlisten
-#   rls_av                     tabell i public uten RLS
-#   anon_kan_endre             anon kan skrive til tabell/visning/sekvens i public
+#   skjema_mangler             skjema fra _config.sqlinc som ikke finnes i databasen (ellers ville sjekken vært stille grønn)
+#   anon_default_acl           standardrettigheter anon får (direkte, PUBLIC eller via grupperolle) fra rollen postgres (baseline mangler eller er drevet)
+#   anon_kan_kjore_funksjon    anon har EXECUTE på funksjon i et sjekket skjema utenfor allowlisten
+#   rls_av                     tabell (også partisjon) uten RLS
+#   anon_kan_endre             anon kan skrive til tabell/visning/sekvens
 #   using_true                 policy med using (true) / with check (true) utenfor unntakene
 #   user_metadata              policy eller funksjon som leser raw_user_meta_data / user_metadata
 #   auth_mfa_faktortype        telefon- eller WebAuthn-MFA er slått på i Supabase Auth, eller feltet mangler (FRA-2892).
@@ -17,16 +18,20 @@
 #                              med `with: tillatte-mfa-faktorer: phone` (eller web_authn). hopp-over slår ikke av denne.
 #                              Utskriften har bare feltnavn og sann/usann, aldri resten av auth-konfigen (hemmeligheter).
 #
+# Skjemaer (FRA-2454): alltid public, pluss tests_skjemaer og tests_private_skjemaer i _config.sqlinc (samme lister som
+# pgTAP). Partisjoner av en tabell i et sjekket skjema sjekkes uansett hvilket skjema de ligger i. Unntakene matcher på
+# (skjema, navn): en rad uten skjema gjelder bare public, ellers values ('tabell', 'crm').
+#
 # Unntak GJENBRUKES fra prosjektets pgTAP-konfig (supabase/tests/database/_config.sqlinc), så pgTAP og live-sjekken
 # har én unntaksliste: tests_rls_unntak, tests_anon_funksjon_allowlist, tests_using_true_unntak, tests_anon_skriv_unntak,
 # tests_user_metadata_unntak. Finnes tabellen public.offentlige_tabeller i den live databasen (sql/offentlige-tabeller.sql
-# i framtid-security), regnes hver rad som using(true)-unntak for SELECT. Finnes ikke konfigfila, gjelder ingen unntak.
+# i framtid-security), regnes hver rad som using(true)-unntak for SELECT (i skjemaet i kolonnen skjema, ellers public). Finnes ikke konfigfila, gjelder ingen unntak.
 #
 # Utvidede, RÅDGIVENDE sjekker (FRA-1896): `with: utvidet: true` legger til nettverk (Network Restrictions), SSL enforcement,
 # auth-herding, roller med innlogging/superbruker, offentlige buckets, token-kolonner uten kryptering/hash (bare antall rader,
 # aldri verdier) og logging (log_connections, pgaudit). De gir ::warning:: og grønn jobb, aldri rød, til retrofit er ferdig for
 # repoet (FRA-1865). Standard er av, så eksisterende kallere påvirkes ikke. Unntak i _config.sqlinc: tests_rolle_unntak,
-# tests_bucket_unntak, tests_tokenkolonne_unntak (hver rad med kommentar om hvorfor og hvem som godkjente).
+# tests_bucket_unntak, tests_tokenkolonne_unntak ('tabell.kolonne' i public, ellers 'skjema.tabell.kolonne') (hver rad med kommentar om hvorfor og hvem som godkjente).
 # Utskriften har bare skjema- og objektnavn. Feil = rød jobb. Ingen varsel-saker opprettes her; en planlagt kjøring som
 # feiler gir GitHub-varsel til repoets eiere. Hver rad i unntakene skal ha en kommentar om hvorfor og hvem som godkjente det.
 #
@@ -138,9 +143,19 @@ jobs:
           const fs = require('node:fs')
           const path = require('node:path')
 
-          // Én konstant, ikke-parametrisert select mot kataloger. Returnerer aldri radinnhold fra brukertabeller.
-          const SPORRING = `
+          // Én select mot kataloger. Returnerer aldri radinnhold fra brukertabeller. Det eneste som settes inn er
+          // skjemanavnene, og de er validert mot SKJEMANAVN før de kommer hit (tokenet kan skrive til databasen).
+          const sporring = (skjemaer) => `
           with
+          skj as (select unnest(array[${skjemaer.map((s) => `'${s}'`).join(',')}]::text[]) as navn),
+          rel as (
+            select c.oid, c.relkind, c.relrowsecurity, n.nspname, c.relname
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname in (select navn from skj)
+              or (c.relispartition and exists (
+                select 1 from pg_partition_ancestors(c.oid) a
+                join pg_class r on r.oid = a.relid join pg_namespace rn on rn.oid = r.relnamespace where rn.nspname in (select navn from skj)))
+          ),
           anon as (select oid from pg_roles where rolname = 'anon'),
           ext as (select objid from pg_depend where deptype = 'e'),
           sig as (
@@ -150,45 +165,62 @@ jobs:
             from pg_proc p join pg_namespace n on n.oid = p.pronamespace
             where p.prokind in ('f', 'p')
           )
-          select 'anon_default_acl' as kind, 'public' as skjema,
-            format('standard for %s i public (eier %s)', case d.defaclobjtype when 'r' then 'tabeller' when 'S' then 'sekvenser' when 'f' then 'funksjoner' else d.defaclobjtype::text end, pg_get_userbyid(d.defaclrole)) as navn,
+          select 'skjema_mangler' as kind, skj.navn as skjema, skj.navn as navn, 'oppgitt i _config.sqlinc, finnes ikke i databasen' as detalj
+          from skj where not exists (select 1 from pg_namespace n where n.nspname = skj.navn)
+          union all
+          select 'anon_default_acl', coalesce(n.nspname, '*'),
+            format('standard for %s i %s (eier %s)', case d.defaclobjtype when 'r' then 'tabeller' when 'S' then 'sekvenser' when 'f' then 'funksjoner' else d.defaclobjtype::text end, coalesce(n.nspname, 'alle skjemaer'), pg_get_userbyid(d.defaclrole)),
             string_agg(distinct a.privilege_type, ',') as detalj
           from pg_default_acl d
-          join pg_namespace n on n.oid = d.defaclnamespace
+          left join pg_namespace n on n.oid = d.defaclnamespace
           cross join lateral aclexplode(d.defaclacl) a
-          where n.nspname = 'public' and pg_get_userbyid(d.defaclrole) = 'postgres' and a.grantee = (select oid from anon)
-          group by d.defaclobjtype, d.defaclrole
+          -- Også globale standardrettigheter for tabeller og sekvenser, og PUBLIC og grupperoller anon arver fra.
+          where (n.nspname in (select navn from skj) or (d.defaclnamespace = 0 and d.defaclobjtype in ('r', 'S')))
+            and pg_get_userbyid(d.defaclrole) = 'postgres'
+            and case when a.grantee = 0 then true else pg_has_role('anon', a.grantee, 'usage') end
+          group by d.defaclobjtype, d.defaclrole, n.nspname
+          union all
+          -- Global standard for funksjoner. PUBLIC har EXECUTE innebygd uten rad i pg_default_acl, derfor acldefault som
+          -- reserve. baseline.sql trekker den tilbake globalt; et per-skjema-revoke kan ikke gjøre det.
+          select 'anon_default_acl', '*', 'standard for funksjoner i alle skjemaer (eier postgres)', string_agg(distinct a.privilege_type, ',')
+          from aclexplode(coalesce(
+            (select d.defaclacl from pg_default_acl d
+              where d.defaclrole = (select oid from pg_roles where rolname = 'postgres') and d.defaclnamespace = 0 and d.defaclobjtype = 'f'),
+            acldefault('f', (select oid from pg_roles where rolname = 'postgres')))) a
+          where case when a.grantee = 0 then true else pg_has_role('anon', a.grantee, 'usage') end
+          having count(*) > 0
           union all
           select 'anon_kan_kjore_funksjon', sig.nspname, sig.sig, ''
           from sig
-          where sig.nspname = 'public' and has_function_privilege('anon', sig.oid, 'EXECUTE')
+          where sig.nspname in (select navn from skj) and has_function_privilege('anon', sig.oid, 'EXECUTE')
             and not exists (select 1 from ext where ext.objid = sig.oid)
           union all
-          select 'rls_av', n.nspname, format('%s.%s', n.nspname, c.relname), ''
-          from pg_class c join pg_namespace n on n.oid = c.relnamespace
-          where n.nspname = 'public' and c.relkind in ('r', 'p') and not c.relrowsecurity
+          select 'rls_av', c.nspname, format('%s.%s', c.nspname, c.relname), ''
+          from rel c
+          where c.relkind in ('r', 'p') and not c.relrowsecurity
             and not exists (select 1 from ext where ext.objid = c.oid)
           union all
-          select 'anon_kan_endre', n.nspname, format('%s.%s', n.nspname, c.relname),
+          select 'anon_kan_endre', c.nspname, format('%s.%s', c.nspname, c.relname),
             concat_ws(',', case when has_any_column_privilege('anon', c.oid, 'INSERT') then 'INSERT' end,
               case when has_any_column_privilege('anon', c.oid, 'UPDATE') then 'UPDATE' end,
               case when has_table_privilege('anon', c.oid, 'DELETE') then 'DELETE' end,
               case when has_table_privilege('anon', c.oid, 'TRUNCATE') then 'TRUNCATE' end)
-          from pg_class c join pg_namespace n on n.oid = c.relnamespace
-          where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm')
+          from rel c
+          where c.relkind in ('r', 'p', 'v', 'm', 'f')
             and not exists (select 1 from ext where ext.objid = c.oid)
             and (has_any_column_privilege('anon', c.oid, 'INSERT') or has_any_column_privilege('anon', c.oid, 'UPDATE')
               or has_table_privilege('anon', c.oid, 'DELETE') or has_table_privilege('anon', c.oid, 'TRUNCATE'))
           union all
-          select 'anon_kan_endre', n.nspname, format('%s.%s', n.nspname, c.relname), 'sekvens USAGE/UPDATE'
-          from pg_class c join pg_namespace n on n.oid = c.relnamespace
-          where n.nspname = 'public' and c.relkind = 'S'
+          select 'anon_kan_endre', c.nspname, format('%s.%s', c.nspname, c.relname), 'sekvens USAGE/UPDATE'
+          from rel c
+          where c.relkind = 'S'
             and not exists (select 1 from ext where ext.objid = c.oid)
             and (has_sequence_privilege('anon', c.oid, 'USAGE') or has_sequence_privilege('anon', c.oid, 'UPDATE'))
           union all
           select 'using_true', p.schemaname::text, format('%s.%s: %s', p.schemaname, p.tablename, p.policyname), p.cmd::text
           from pg_policies p
-          where p.schemaname = 'public'
+          where (p.schemaname in (select navn from skj)
+              or exists (select 1 from rel c where c.nspname = p.schemaname and c.relname = p.tablename))
             and (replace(coalesce(p.qual, ''), ' ', '') in ('true', '(true)') or replace(coalesce(p.with_check, ''), ' ', '') in ('true', '(true)'))
             and p.roles <> array['service_role']::name[]
           union all
@@ -207,7 +239,9 @@ jobs:
             and pg_get_functiondef(sig.oid) ~* '(user_metadata|raw_user_meta_data)'
           `
           const REGISTER_FINNES = "select to_regclass('public.offentlige_tabeller') is not null as finnes"
-          const REGISTER_RADER = 'select table_name from public.offentlige_tabeller'
+          // to_jsonb, så registeret kan leses både med og uten kolonnen skjema (FRA-2445).
+          const REGISTER_RADER = "select t.table_name, coalesce(to_jsonb(t) ->> 'skjema', 'public') as skjema from public.offentlige_tabeller t"
+          const SKJEMANAVN = /^[A-Za-z_][A-Za-z0-9_$]{0,62}$/
 
           const env = process.env
           const ref = (env.REF_INPUT || env.REF_SECRET || '').trim()
@@ -230,29 +264,137 @@ jobs:
           }
 
           // Unntak fra pgTAP-konfigen: «insert into tests_x values (...), (...)». Kommentarer fjernes først.
-          const unntak = { tests_rolle_unntak: [], tests_bucket_unntak: [], tests_tokenkolonne_unntak: [], tests_rls_unntak: [], tests_anon_funksjon_allowlist: [], tests_using_true_unntak: [], tests_anon_skriv_unntak: [], tests_user_metadata_unntak: [] }
+          // Kolonnene er i tabellens rekkefølge; en kolonneliste i insert-en overstyrer rekkefølgen. Skjema har standard public.
+          const KOLONNER = {
+            tests_skjemaer: ['skjema'],
+            tests_private_skjemaer: ['skjema'],
+            tests_rolle_unntak: ['navn'],
+            tests_bucket_unntak: ['navn'],
+            tests_tokenkolonne_unntak: ['navn'],
+            tests_rls_unntak: ['tabell', 'skjema'],
+            tests_anon_funksjon_allowlist: ['funksjon'],
+            tests_using_true_unntak: ['tabell', 'kommando', 'skjema'],
+            tests_anon_skriv_unntak: ['tabell', 'skjema'],
+            tests_user_metadata_unntak: ['objekt'],
+          }
+          const unntak = Object.fromEntries(Object.keys(KOLONNER).map((k) => [k, []]))
+          // Deler konfigen i setninger slik psql leser den, i stedet for å lete med regex. Semikolon i strenger og kommentarer
+          // deler ikke. Kommentarer fjernes (blokkommentar blir mellomrom, dollarsitat markøren §, så innholdet aldri teller som SQL).
+          // Alt uvanlig (uavsluttet, $ rett etter et navn) gir en feil i stedet for en gjetning.
+          const NAVNETEGN = /[A-Za-z0-9_$\u0080-\uffff]/
+          const DOLLAR = /^\$(?:[A-Za-z_\u0080-\uffff][A-Za-z0-9_\u0080-\uffff]*)?\$/
+          function lesSql(raa) {
+            const setninger = []
+            const dollar = []
+            let naa = ''
+            let utenKommentarer = ''
+            const ta = (tekst, kode = tekst) => { naa += tekst; utenKommentarer += kode }
+            let i = 0
+            while (i < raa.length) {
+              const tegn = raa[i]
+              const to = raa.slice(i, i + 2)
+              if (to === '--') {
+                while (i < raa.length && raa[i] !== '\n' && raa[i] !== '\r') i++
+              } else if (to === '/*') {
+                let dybde = 1
+                i += 2
+                while (i < raa.length && dybde > 0) {
+                  const par = raa.slice(i, i + 2)
+                  if (par === '/*') { dybde++; i += 2 } else if (par === '*/') { dybde--; i += 2 } else i++
+                }
+                if (dybde > 0) return { feil: 'en blokkommentar uten slutt' }
+                // PostgreSQL leser en kommentar som mellomrom. Innholdet tas aldri med.
+                ta(' ')
+              } else if (tegn === "'" || tegn === '"') {
+                let slutt = i + 1
+                for (;;) {
+                  slutt = raa.indexOf(tegn, slutt)
+                  if (slutt < 0) return { feil: 'en streng eller et sitert navn uten slutt' }
+                  if (raa[slutt + 1] !== tegn) break
+                  slutt += 2
+                }
+                ta(raa.slice(i, slutt + 1))
+                i = slutt + 1
+              } else if (tegn === '$' && DOLLAR.test(raa.slice(i))) {
+                if (i > 0 && NAVNETEGN.test(raa[i - 1])) return { feil: '$ rett etter et navn' }
+                const merke = DOLLAR.exec(raa.slice(i))[0]
+                const slutt = raa.indexOf(merke, i + merke.length)
+                if (slutt < 0) return { feil: 'et dollarsitat uten slutt' }
+                const innhold = raa.slice(i + merke.length, slutt)
+                dollar.push(innhold)
+                ta(' § ', innhold)
+                i = slutt + merke.length
+              } else if (tegn === ';') {
+                setninger.push(naa)
+                naa = ''
+                utenKommentarer += tegn
+                i++
+              } else {
+                ta(tegn)
+                i++
+              }
+            }
+            setninger.push(naa)
+            return { setninger, dollar, utenKommentarer }
+          }
           const konfig = path.join(env.WORKDIR || '.', env.CONFIG_FILE || '')
           if (env.CONFIG_FILE && fs.existsSync(konfig)) {
-            const tekst = fs.readFileSync(konfig, 'utf8').split('\n').map((l) => l.replace(/--.*$/, '')).join('\n')
-            for (const stmt of tekst.split(';')) {
-              const m = /insert\s+into\s+(tests_[a-z_]+)\s*(?:\([^)]*\)\s*)?values\s*([\s\S]*)$/i.exec(stmt)
-              if (!m || !(m[1] in unntak)) continue
-              const rest = m[2].replace(/\s+on\s+conflict[\s\S]*$/i, '')
-              for (const t of rest.matchAll(/\(\s*((?:'(?:[^']|'')*'\s*,?\s*)+)\)/g)) {
-                unntak[m[1]].push([...t[1].matchAll(/'((?:[^']|'')*)'/g)].map((x) => x[1].replace(/''/g, "'")))
+            const sql = lesSql(fs.readFileSync(konfig, 'utf8'))
+            const stopp = (hva) => {
+              console.error(`::error::${env.CONFIG_FILE} har ${hva}. Live-sjekken kan ikke lese den trygt. Skriv listene og unntakene direkte i fila.`)
+              process.exit(1)
+            }
+            if (sql.feil) stopp(sql.feil)
+            // Live-sjekken leser bare denne fila. En include (\ir) eller annen psql-kommando ville gitt færre skjemaer uten varsel.
+            if (sql.utenKommentarer.includes('\\')) stopp('en psql-kommando eller backslash (f.eks. \\ir), som ikke følges')
+            // Tabellnavnet kan stå med store bokstaver, skjema foran og anførselstegn.
+            const IDENT = '(?:"[^"]*"|[a-z_][a-z0-9_$]*)'
+            const INSERT = new RegExp(`^\\s*insert\\s+into\\s+(?:${IDENT}\\s*\\.\\s*)?"?(tests_[a-z_]+)"?\\s*(?:\\(([^)]*)\\)\\s*)?values(?![a-z_])([\\s\\S]*)$`, 'i')
+            const TUPPEL = /\(\s*((?:'(?:[^']|'')*'\s*,?\s*)+)\)/g
+            // Skjemalistene avgjør hva som sjekkes. Alt som nevner dem må leses fullt, ellers stopper jobben.
+            const SKJEMALISTE = /tests_(?:private_)?skjemaer/i
+            const OPPRETT = /^\s*create\s+(?:temp(?:orary)?\s+)?table\s+(?:if\s+not\s+exists\s+)?tests_(?:private_)?skjemaer\s*\([^()]*\)\s*$/i
+            const KONFLIKT = /\s+on\s+conflict(?:\s*\(\s*"?skjema"?\s*\))?\s+do\s+nothing\s*$/i
+            const uleselig = () => {
+              console.error(`::error::Kunne ikke lese skjemalisten i ${env.CONFIG_FILE}. Bruk «insert into tests_skjemaer (eller tests_private_skjemaer) values ('navn'), ('navn2') on conflict do nothing;».`)
+              process.exit(1)
+            }
+            // En skjemaliste inni $$ ... $$ kan ikke leses, og skal ikke hoppes over stille.
+            if (sql.dollar.some((d) => SKJEMALISTE.test(d))) uleselig()
+            for (const stmt of sql.setninger) {
+              const streng = SKJEMALISTE.test(stmt)
+              if (streng && OPPRETT.test(stmt)) continue
+              const m = INSERT.exec(stmt)
+              const tabell = m ? m[1].toLowerCase() : ''
+              if (streng && !tabell.endsWith('_skjemaer')) uleselig()
+              if (!m || !Object.hasOwn(KOLONNER, tabell)) continue
+              const kolonner = m[2] === undefined ? KOLONNER[tabell] : m[2].split(',').map((k) => k.trim().replace(/^"(.*)"$/, '$1').toLowerCase())
+              const verdidel = streng ? m[3].replace(KONFLIKT, '') : m[3].replace(/\s+on\s+conflict[\s\S]*$/i, '')
+              const rader = [...verdidel.matchAll(TUPPEL)].map((t) => [...t[1].matchAll(/'((?:[^']|'')*)'/g)].map((x) => x[1].replace(/''/g, "'")))
+              if (streng && (kolonner.join() !== 'skjema' || rader.length === 0 || rader.some((r) => r.length !== 1) || verdidel.replace(TUPPEL, '').replace(/[\s,]/g, '') !== '')) uleselig()
+              for (const verdier of rader) {
+                const rad = Object.fromEntries(kolonner.map((k, i) => [k, verdier[i]]))
+                if (!streng && KOLONNER[tabell].includes('skjema') && rad.skjema === undefined) rad.skjema = 'public'
+                unntak[tabell].push(rad)
               }
             }
           }
-          const sett = (navn, felt = 0) => new Set(unntak[navn].map((r) => r[felt]))
-          const rlsUnntak = sett('tests_rls_unntak')
-          const funksjoner = sett('tests_anon_funksjon_allowlist')
-          const skrivUnntak = sett('tests_anon_skriv_unntak')
-          const metaUnntak = sett('tests_user_metadata_unntak')
+          // public sjekkes alltid, så en konfig aldri kan gjøre live-sjekken smalere enn før.
+          const skjemaer = [...new Set(['public', ...unntak.tests_skjemaer.map((r) => r.skjema), ...unntak.tests_private_skjemaer.map((r) => r.skjema)])]
+          for (const navn of skjemaer) {
+            if (!SKJEMANAVN.test(navn)) { console.error(`::error::Ugyldig skjemanavn i ${env.CONFIG_FILE}: ${JSON.stringify(navn)}`); process.exit(1) }
+          }
+          const sett = (navn, felt) => new Set(unntak[navn].map((r) => r[felt]))
+          const tabellsett = (navn) => new Set(unntak[navn].map((r) => `${r.skjema}.${r.tabell}`))
+          const rlsUnntak = tabellsett('tests_rls_unntak')
+          const funksjoner = sett('tests_anon_funksjon_allowlist', 'funksjon')
+          const skrivUnntak = tabellsett('tests_anon_skriv_unntak')
+          const metaUnntak = sett('tests_user_metadata_unntak', 'objekt')
           const unntakUtvidet = { roller: new Set(), buckets: new Set(), tokenkolonner: new Set() }
-          for (const r of unntak.tests_rolle_unntak) unntakUtvidet.roller.add(r[0])
-          for (const r of unntak.tests_bucket_unntak) unntakUtvidet.buckets.add(r[0])
-          for (const r of unntak.tests_tokenkolonne_unntak) unntakUtvidet.tokenkolonner.add(r[0])
-          const trueUnntak = new Set(unntak.tests_using_true_unntak.map((r) => `${r[0]}|${r[1]}`))
+          for (const r of unntak.tests_rolle_unntak) unntakUtvidet.roller.add(r.navn)
+          for (const r of unntak.tests_bucket_unntak) unntakUtvidet.buckets.add(r.navn)
+          for (const r of unntak.tests_tokenkolonne_unntak) unntakUtvidet.tokenkolonner.add(r.navn)
+          const trueUnntak = new Set(unntak.tests_using_true_unntak.map((r) => `${r.skjema}.${r.tabell}|${r.kommando}`))
 
           // ---- Utvidede sjekker (FRA-1896): RÅDGIVENDE. Gir varsel og grønn jobb, aldri exit 1. ----
           // Bare metadata: katalognavn, innstillinger og antall rader. Aldri verdier fra brukertabeller.
@@ -328,12 +470,13 @@ jobs:
               }
             })
             await trygt('token_kolonner', async () => {
-              const kol = await kjor(`select table_name, column_name from information_schema.columns where table_schema = 'public' and data_type in ('text', 'character varying') and column_name ~* '${TOKENNAVN}' order by 1, 2`)
+              const kol = await kjor(`select table_schema, table_name, column_name from information_schema.columns where table_schema in (${skjemaer.map((s) => `'${s}'`).join(',')}) and data_type in ('text', 'character varying') and column_name ~* '${TOKENNAVN}' order by 1, 2, 3`)
               for (const k of kol) {
                 if (!/^[a-z0-9_]+$/i.test(k.table_name) || !/^[a-z0-9_]+$/i.test(k.column_name)) continue
-                if (unntatt('tokenkolonner', `${k.table_name}.${k.column_name}`)) continue
-                const [t] = await kjor(`select count(*)::int as n from public."${k.table_name}" where "${k.column_name}" is not null and "${k.column_name}" <> '' and "${k.column_name}" !~ '${IKKE_KLARTEKST}'`)
-                if (t && t.n > 0) funn.push({ kind: 'token_klartekst', navn: `${k.table_name}.${k.column_name}`, detalj: `${t.n} rader ser ikke kryptert eller hashet ut` })
+                const kolonne = `${k.table_schema === 'public' ? '' : `${k.table_schema}.`}${k.table_name}.${k.column_name}`
+                if (unntatt('tokenkolonner', kolonne)) continue
+                const [t] = await kjor(`select count(*)::int as n from "${k.table_schema}"."${k.table_name}" where "${k.column_name}" is not null and "${k.column_name}" <> '' and "${k.column_name}" !~ '${IKKE_KLARTEKST}'`)
+                if (t && t.n > 0) funn.push({ kind: 'token_klartekst', navn: kolonne, detalj: `${t.n} rader ser ikke kryptert eller hashet ut` })
               }
             })
             await trygt('logging', async () => {
@@ -353,20 +496,20 @@ jobs:
 
           async function main() {
             const hoppOver = new Set((env.HOPP_OVER || '').split(',').map((s) => s.trim()).filter(Boolean))
-            const rader = await kjor(SPORRING)
+            console.log(`Sjekker skjemaene: ${skjemaer.join(', ')}`)
+            const rader = await kjor(sporring(skjemaer))
             const reg = await kjor(REGISTER_FINNES)
             let registerAntall = 0
             if (reg[0] && reg[0].finnes === true) {
-              for (const r of await kjor(REGISTER_RADER)) { trueUnntak.add(`${r.table_name}|SELECT`); registerAntall++ }
+              for (const r of await kjor(REGISTER_RADER)) { trueUnntak.add(`${r.skjema}.${r.table_name}|SELECT`); registerAntall++ }
             }
-            const tabellnavn = (n) => n.replace(/^public\./, '')
             const erUnntatt = (r) => {
               switch (r.kind) {
-                case 'rls_av': return rlsUnntak.has(tabellnavn(r.navn))
+                case 'rls_av': return rlsUnntak.has(r.navn)
                 case 'anon_kan_kjore_funksjon': return funksjoner.has(r.navn)
-                case 'anon_kan_endre': return skrivUnntak.has(tabellnavn(r.navn))
+                case 'anon_kan_endre': return skrivUnntak.has(r.navn)
                 case 'using_true': {
-                  const [tabell] = r.navn.replace(/^public\./, '').split(': ')
+                  const [tabell] = r.navn.split(': ')
                   return trueUnntak.has(`${tabell}|${r.detalj}`)
                 }
                 case 'user_metadata': return metaUnntak.has(r.navn)
