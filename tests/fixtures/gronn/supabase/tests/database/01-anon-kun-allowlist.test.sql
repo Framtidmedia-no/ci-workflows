@@ -1,4 +1,4 @@
--- GENERERT – ikke rediger. Kilde: framtid-security@8d36dad47a2a (01-anon-kun-allowlist.test.sql, sha256: 1ad3e65330506ba96ad206cf5c5fab50cf4ed6b578e6775b2f9a976587a92016)
+-- GENERERT – ikke rediger. Kilde: framtid-security@aa2d4455dcd8 (01-anon-kun-allowlist.test.sql, sha256: 1ad3e65330506ba96ad206cf5c5fab50cf4ed6b578e6775b2f9a976587a92016)
 -- Endringer gjøres i Framtidmedia-no/framtid-security (sql/tests) og synkes med scripts/sync-sql.mjs.
 -- ---- framtid-security:start ----
 -- Universell sikkerhetstest: anon har bare EXECUTE på funksjoner i en eksplisitt allowlist.

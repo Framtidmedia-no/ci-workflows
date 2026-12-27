@@ -1,7 +1,7 @@
--- GENERERT – ikke rediger. Kilde: framtid-security@8d36dad47a2a (05-views-security-invoker.test.sql, sha256: 1c831f138636307e66bc963e3609cd426ddfd036ae0d4b1c3f8a1c11568ea004)
+-- GENERERT – ikke rediger. Kilde: framtid-security@aa2d4455dcd8 (05-views-security-invoker.test.sql, sha256: ae318515a4b88bb841c53bfe98ae8cd57bbdabbf68fd9693ab7570631cfc8d10)
 -- Endringer gjøres i Framtidmedia-no/framtid-security (sql/tests) og synkes med scripts/sync-sql.mjs.
 -- ---- framtid-security:start ----
--- Universell sikkerhetstest: views i public har security_invoker = true.
+-- Universell sikkerhetstest: views i sjekkede skjemaer (standard: public) har security_invoker = true.
 -- En view kjører med eierens rettigheter og går forbi RLS på tabellene den leser, slik at anon/authenticated
 -- kan se rader de ikke skulle. Rett med: alter view public.navn set (security_invoker = true);
 -- Godkjente unntak (med begrunnelse) legges i tests_view_unntak i _config.sqlinc.
@@ -32,7 +32,7 @@ select is_empty(
       and not (coalesce(c.reloptions, '{}') && array['security_invoker=true', 'security_invoker=on'])
       and not exists (select 1 from tests_view_unntak u where u.visning = c.relname and u.skjema = n.nspname)
   $$,
-  'alle views i public har security_invoker'
+  'alle views i sjekkede skjemaer har security_invoker'
 );
 
 select * from finish();

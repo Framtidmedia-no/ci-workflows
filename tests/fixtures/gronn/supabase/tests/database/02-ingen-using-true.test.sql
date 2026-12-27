@@ -1,10 +1,11 @@
--- GENERERT – ikke rediger. Kilde: framtid-security@8d36dad47a2a (02-ingen-using-true.test.sql, sha256: 8cacf2102f8799544c1d1b9ef52993a169f531a841e246557e7a653546247f6a)
+-- GENERERT – ikke rediger. Kilde: framtid-security@aa2d4455dcd8 (02-ingen-using-true.test.sql, sha256: 184fd3f4d94c695a48a90d7bcb2f4fda380af4a9fc742cfe72db799fe3bd2914)
 -- Endringer gjøres i Framtidmedia-no/framtid-security (sql/tests) og synkes med scripts/sync-sql.mjs.
 -- ---- framtid-security:start ----
--- Universell sikkerhetstest: ingen RLS-policy med using (true) / with check (true) i public,
+-- Universell sikkerhetstest: ingen RLS-policy med using (true) / with check (true) i sjekkede skjemaer (standard: public),
 -- unntatt policyer som bare gjelder service_role og (tabell, kommando)-par i tests_using_true_unntak
 -- (typisk SELECT på offentlige oppslagstabeller; begrunnelse skrives i _config.sqlinc). Unntaket gjelder
 -- bare den kommandoen: en skrivepolicy med true på samme tabell flagges fortsatt.
+-- Partisjoner av en tabell i et sjekket skjema tas med selv om partisjonen ligger i et annet skjema (hele forelderkjeden, pg_partition_ancestors).
 -- Skjemaer som sjekkes: tests_skjemaer i _config.sqlinc (tom = bare public) pluss tests_private_skjemaer (FRA-2445).
 -- Unntakslistene matcher på (skjema, navn). Opprettes her, før konfigen, så en eksisterende _config.sqlinc (som bare
 -- har kolonnene tabell/kommando) fortsatt virker: skjema er siste kolonne med standard 'public', og en rad uten skjema
@@ -25,7 +26,11 @@ select is_empty(
   $$
     select format('%I.%I: %I', schemaname, tablename, policyname)
     from pg_policies
-    where schemaname in (select skjema from tests_alle_skjemaer)
+    where (schemaname in (select skjema from tests_alle_skjemaer)
+        or exists (
+          select 1 from pg_partition_ancestors(to_regclass(format('%I.%I', schemaname, tablename))) a
+          join pg_class r on r.oid = a.relid join pg_namespace rn on rn.oid = r.relnamespace
+          where rn.nspname in (select skjema from tests_alle_skjemaer)))
       and (replace(coalesce(qual, ''), ' ', '') in ('true', '(true)')
         or replace(coalesce(with_check, ''), ' ', '') in ('true', '(true)'))
       and roles <> array['service_role']::name[]
