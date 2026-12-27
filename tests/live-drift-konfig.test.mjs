@@ -15,6 +15,7 @@ const WF = readFileSync(new URL('../.github/workflows/supabase-live-drift.yml', 
 const SKRIPT = WF.split('# >>> drift\n')[1].split('# <<< drift')[0].replace(/^ {10}/gm, '')
 
 let tmp, server, base
+let funn = []
 before(async () => {
   tmp = mkdtempSync(join(tmpdir(), 'konfig-'))
   mkdirSync(join(tmp, 'supabase'))
@@ -25,7 +26,7 @@ before(async () => {
     req.on('end', () => {
       res.writeHead(200, { 'Content-Type': 'application/json' })
       if (req.url.endsWith('/config/auth')) return res.end(JSON.stringify(AV))
-      res.end(JSON.stringify(/to_regclass/.test(Buffer.concat(deler).toString()) ? [{ finnes: false }] : []))
+      res.end(JSON.stringify(/to_regclass/.test(Buffer.concat(deler).toString()) ? [{ finnes: false }] : funn))
     })
   })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
@@ -130,3 +131,49 @@ for (const [navn, konfig] of Object.entries(SKJULT)) {
     assert.match(ut, /psql-kommando/)
   })
 }
+
+// Lesingen følger psql: nestede blokkommentarer, $ i navn og vognretur. Alt uvanlig stopper.
+const OMGAAELSER = {
+  'nestet blokkommentar': "/* /* */ -- */ \\ir skjemaer.sqlinc",
+  '$$ rett etter et navn': "select 1 as a$$, '$$ --'; \\ir skjemaer.sqlinc",
+  'kommentar avsluttet med vognretur': "select 1; -- x\r\\ir skjemaer.sqlinc",
+  'blokkommentar uten slutt': "insert into tests_skjemaer values ('crm');\n/* /* */",
+  'streng uten slutt': "insert into tests_skjemaer values ('crm');\nselect '-- ",
+  'dollarsitat uten slutt': "insert into tests_skjemaer values ('crm');\ndo $$ begin",
+}
+for (const [navn, konfig] of Object.entries(OMGAAELSER)) {
+  test(`stopper: ${navn}`, async () => {
+    const { kode, ut } = await kjor(konfig)
+    assert.equal(kode, 1, ut)
+    assert.doesNotMatch(ut, /Sjekker skjemaene/)
+  })
+}
+
+const UTKOMMENTERT = {
+  'blokkommentar': "/* gammelt:\n;insert into tests_rls_unntak values ('x');\n*/",
+  'nestet blokkommentar': "/* /* */ ; insert into tests_rls_unntak values ('x'); */",
+  'kommentar i do-blokk': "do $$ begin\n  -- gammelt; insert into tests_rls_unntak values ('x');\nend $$;",
+  'streng': "select $q$; insert into tests_rls_unntak values ('x');$q$;",
+}
+for (const [navn, konfig] of Object.entries(UTKOMMENTERT)) {
+  test(`unntak teller ikke: ${navn}`, async () => {
+    funn = [{ kind: 'rls_av', skjema: 'public', navn: 'public.x', detalj: '' }]
+    const { kode, ut } = await kjor(konfig)
+    funn = []
+    assert.equal(kode, 1, ut)
+    assert.match(ut, /rls_av: public\.x/)
+  })
+}
+
+test('unntak teller: vanlig insert etter en kommentarlinje og en streng med semikolon', async () => {
+  funn = [{ kind: 'rls_av', skjema: 'public', navn: 'public.x', detalj: '' }]
+  const { kode, ut } = await kjor("-- godkjent; se sak\nselect 'a;b';\ninsert into tests_rls_unntak values ('x') on conflict do nothing; -- ja")
+  funn = []
+  assert.equal(kode, 0, ut)
+})
+
+test('utkommentert skjemaliste teller ikke', async () => {
+  const { kode, ut } = await kjor("insert into tests_skjemaer values ('crm');\n/* x; insert into tests_skjemaer values ('borte'); */")
+  assert.equal(kode, 0, ut)
+  assert.match(ut, /Sjekker skjemaene: public, crm\n/)
+})

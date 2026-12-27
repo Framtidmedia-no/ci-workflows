@@ -278,18 +278,74 @@ jobs:
             tests_user_metadata_unntak: ['objekt'],
           }
           const unntak = Object.fromEntries(Object.keys(KOLONNER).map((k) => [k, []]))
+          // Deler konfigen i setninger slik psql leser den, i stedet for å lete med regex. Semikolon i strenger og kommentarer
+          // deler ikke. Kommentarer fjernes (blokkommentar og dollarsitat blir markøren §, så innholdet aldri teller som SQL).
+          // Alt uvanlig (uavsluttet, $ rett etter et navn) gir en feil i stedet for en gjetning.
+          const NAVNETEGN = /[A-Za-z0-9_$\u0080-\uffff]/
+          const DOLLAR = /^\$(?:[A-Za-z_\u0080-\uffff][A-Za-z0-9_\u0080-\uffff]*)?\$/
+          function lesSql(raa) {
+            const setninger = []
+            const dollar = []
+            let naa = ''
+            let utenKommentarer = ''
+            const ta = (tekst, kode = tekst) => { naa += tekst; utenKommentarer += kode }
+            let i = 0
+            while (i < raa.length) {
+              const tegn = raa[i]
+              const to = raa.slice(i, i + 2)
+              if (to === '--') {
+                while (i < raa.length && raa[i] !== '\n' && raa[i] !== '\r') i++
+              } else if (to === '/*') {
+                let dybde = 1
+                i += 2
+                while (i < raa.length && dybde > 0) {
+                  const par = raa.slice(i, i + 2)
+                  if (par === '/*') { dybde++; i += 2 } else if (par === '*/') { dybde--; i += 2 } else i++
+                }
+                if (dybde > 0) return { feil: 'en blokkommentar uten slutt' }
+                ta(' § ', ' ')
+              } else if (tegn === "'" || tegn === '"') {
+                let slutt = i + 1
+                for (;;) {
+                  slutt = raa.indexOf(tegn, slutt)
+                  if (slutt < 0) return { feil: 'en streng eller et sitert navn uten slutt' }
+                  if (raa[slutt + 1] !== tegn) break
+                  slutt += 2
+                }
+                ta(raa.slice(i, slutt + 1))
+                i = slutt + 1
+              } else if (tegn === '$' && DOLLAR.test(raa.slice(i))) {
+                if (i > 0 && NAVNETEGN.test(raa[i - 1])) return { feil: '$ rett etter et navn' }
+                const merke = DOLLAR.exec(raa.slice(i))[0]
+                const slutt = raa.indexOf(merke, i + merke.length)
+                if (slutt < 0) return { feil: 'et dollarsitat uten slutt' }
+                const innhold = raa.slice(i + merke.length, slutt)
+                dollar.push(innhold)
+                ta(' § ', innhold)
+                i = slutt + merke.length
+              } else if (tegn === ';') {
+                setninger.push(naa)
+                naa = ''
+                utenKommentarer += tegn
+                i++
+              } else {
+                ta(tegn)
+                i++
+              }
+            }
+            setninger.push(naa)
+            return { setninger, dollar, utenKommentarer }
+          }
           const konfig = path.join(env.WORKDIR || '.', env.CONFIG_FILE || '')
           if (env.CONFIG_FILE && fs.existsSync(konfig)) {
-            const raa = fs.readFileSync(konfig, 'utf8')
-            // Strenger, siterte navn, dollarsitat og kommentarer leses som hele enheter, så -- i en streng ikke er en kommentar
-            // og et anførselstegn i en kommentar ikke starter en streng.
-            const SQL_ENHET = /'(?:[^']|'')*'|"(?:[^"]|"")*"|(\$(?:[A-Za-z_]\w*)?\$)[\s\S]*?\1|--[^\n]*|\/\*[\s\S]*?\*\//g
-            // Live-sjekken leser bare denne fila. En include (\ir) eller annen psql-kommando ville gitt færre skjemaer uten varsel.
-            if (raa.replace(SQL_ENHET, (e) => (e.startsWith('--') || e.startsWith('/*') ? ' ' : e)).includes('\\')) {
-              console.error(`::error::${env.CONFIG_FILE} har en psql-kommando eller backslash (f.eks. \\ir). Live-sjekken følger den ikke. Skriv listene og unntakene direkte i fila.`)
+            const sql = lesSql(fs.readFileSync(konfig, 'utf8'))
+            const stopp = (hva) => {
+              console.error(`::error::${env.CONFIG_FILE} har ${hva}. Live-sjekken kan ikke lese den trygt. Skriv listene og unntakene direkte i fila.`)
               process.exit(1)
             }
-            const tekst = raa.replace(SQL_ENHET, (e) => (e.startsWith('--') ? '' : e))
+            if (sql.feil) stopp(sql.feil)
+            // Live-sjekken leser bare denne fila. En include (\ir) eller annen psql-kommando ville gitt færre skjemaer uten varsel.
+            if (sql.utenKommentarer.includes('\\')) stopp('en psql-kommando eller backslash (f.eks. \\ir), som ikke følges')
             // Tabellnavnet kan stå med store bokstaver, skjema foran og anførselstegn.
             const IDENT = '(?:"[^"]*"|[a-z_][a-z0-9_$]*)'
             const INSERT = new RegExp(`^\\s*insert\\s+into\\s+(?:${IDENT}\\s*\\.\\s*)?"?(tests_[a-z_]+)"?\\s*(?:\\(([^)]*)\\)\\s*)?values(?![a-z_])([\\s\\S]*)$`, 'i')
@@ -302,7 +358,9 @@ jobs:
               console.error(`::error::Kunne ikke lese skjemalisten i ${env.CONFIG_FILE}. Bruk «insert into tests_skjemaer (eller tests_private_skjemaer) values ('navn'), ('navn2') on conflict do nothing;».`)
               process.exit(1)
             }
-            for (const stmt of tekst.split(';')) {
+            // En skjemaliste inni $$ ... $$ kan ikke leses, og skal ikke hoppes over stille.
+            if (sql.dollar.some((d) => SKJEMALISTE.test(d))) uleselig()
+            for (const stmt of sql.setninger) {
               const streng = SKJEMALISTE.test(stmt)
               if (streng && OPPRETT.test(stmt)) continue
               const m = INSERT.exec(stmt)
