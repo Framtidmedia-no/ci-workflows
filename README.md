@@ -337,10 +337,11 @@ som er endret manuelt i stg/prd blir fanget. Sjekker: anon default-ACL, anon-kj�
 anon-skriv, `using (true)` og `user_metadata` i autorisasjon.
 Skjemaer (FRA-2454): alltid `public`, pluss `tests_skjemaer` og `tests_private_skjemaer` i `_config.sqlinc`; partisjoner
 følger rot-tabellen. Unntak matcher på (skjema, navn), så `('kategori')` fritar bare `public.kategori` og
-`('kategori', 'crm')` bare `crm.kategori`. Et oppgitt skjema som mangler i databasen gir rødt (`skjema_mangler`).
+`('kategori', 'crm')` bare `crm.kategori`. Et oppgitt skjema som mangler i databasen gir rødt (`skjema_mangler`). Skjemalistene leses strengt: bare
+`insert into tests_skjemaer values ('navn') [on conflict do nothing]` (og `create temp table`). Alt annet som nevner dem gir rødt.
 Den leser også auth-konfigen og er rød hvis telefon- eller WebAuthn-MFA er slått på, eller feltet mangler (FRA-2892). Et repo
 som har bygget støtte unntar typen med `tillatte-mfa-faktorer: phone` eller `web_authn`. Selvtest uten Docker:
-`node --test tests/live-drift-faktorer.test.mjs`. Unntakene gjenbrukes fra prosjektets pgTAP-konfig
+`node --test tests/live-drift-faktorer.test.mjs tests/live-drift-konfig.test.mjs`. Unntakene gjenbrukes fra prosjektets pgTAP-konfig
 (`supabase/tests/database/_config.sqlinc`) og fra registeret `public.offentlige_tabeller` hvis det finnes.
 
 ```yaml

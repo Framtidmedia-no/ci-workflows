@@ -6,7 +6,8 @@
 set -uo pipefail
 RAD="$(cd "$(dirname "$0")/.." && pwd)"
 WF="$RAD/.github/workflows/supabase-live-drift.yml"
-IMG="${SQL_SELVTEST_IMAGE:-public.ecr.aws/supabase/postgres:17.11.0.006}"
+# ghcr.io: public.ecr.aws svarer «Data limit exceeded» på CI-runnerne.
+IMG="${SQL_SELVTEST_IMAGE:-ghcr.io/supabase/postgres:17.11.0.006}"
 NAVN="live-drift-selvtest-$$"
 TMP="$(mktemp -d)"
 REF="abcdefghijklmnopqrst"

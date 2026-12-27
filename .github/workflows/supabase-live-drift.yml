@@ -267,22 +267,33 @@ jobs:
           const konfig = path.join(env.WORKDIR || '.', env.CONFIG_FILE || '')
           if (env.CONFIG_FILE && fs.existsSync(konfig)) {
             const tekst = fs.readFileSync(konfig, 'utf8').split('\n').map((l) => l.replace(/--.*$/, '')).join('\n')
+            // Tabellnavnet kan stå med store bokstaver, skjema foran og anførselstegn.
+            const IDENT = '(?:"[^"]*"|[a-z_][a-z0-9_$]*)'
+            const INSERT = new RegExp(`^\\s*insert\\s+into\\s+(?:${IDENT}\\s*\\.\\s*)?"?(tests_[a-z_]+)"?\\s*(?:\\(([^)]*)\\)\\s*)?values(?![a-z_])([\\s\\S]*)$`, 'i')
+            const TUPPEL = /\(\s*((?:'(?:[^']|'')*'\s*,?\s*)+)\)/g
+            // Skjemalistene avgjør hva som sjekkes. Alt som nevner dem må leses fullt, ellers stopper jobben.
+            const SKJEMALISTE = /tests_(?:private_)?skjemaer/i
+            const OPPRETT = /^\s*create\s+(?:temp(?:orary)?\s+)?table\s+(?:if\s+not\s+exists\s+)?tests_(?:private_)?skjemaer\s*\([^()]*\)\s*$/i
+            const KONFLIKT = /\s+on\s+conflict(?:\s*\(\s*"?skjema"?\s*\))?\s+do\s+nothing\s*$/i
+            const uleselig = () => {
+              console.error(`::error::Kunne ikke lese skjemalisten i ${env.CONFIG_FILE}. Bruk «insert into tests_skjemaer (eller tests_private_skjemaer) values ('navn'), ('navn2') on conflict do nothing;».`)
+              process.exit(1)
+            }
             for (const stmt of tekst.split(';')) {
-              const mal = /insert\s+into\s+(tests_[a-z_]+)/i.exec(stmt)
-              if (!mal || !Object.hasOwn(KOLONNER, mal[1])) continue
-              const m = /insert\s+into\s+tests_[a-z_]+\s*(?:\(([^)]*)\)\s*)?values\s*([\s\S]*)$/i.exec(stmt)
-              const kolonner = m && m[1] ? m[1].split(',').map((k) => k.trim().toLowerCase()) : KOLONNER[mal[1]]
-              const rader = m ? [...m[2].replace(/\s+on\s+conflict[\s\S]*$/i, '').matchAll(/\(\s*((?:'(?:[^']|'')*'\s*,?\s*)+)\)/g)] : []
-              // En skjemaliste vi ikke kan lese ville gitt færre sjekker uten varsel.
-              if (mal[1].endsWith('_skjemaer') && rader.length === 0) {
-                console.error(`::error::Kunne ikke lese skjemalisten ${mal[1]} i ${env.CONFIG_FILE}. Bruk «insert into ${mal[1]} values ('navn')».`)
-                process.exit(1)
-              }
-              for (const t of rader) {
-                const verdier = [...t[1].matchAll(/'((?:[^']|'')*)'/g)].map((x) => x[1].replace(/''/g, "'"))
+              const streng = SKJEMALISTE.test(stmt)
+              if (streng && OPPRETT.test(stmt)) continue
+              const m = INSERT.exec(stmt)
+              const tabell = m ? m[1].toLowerCase() : ''
+              if (streng && !tabell.endsWith('_skjemaer')) uleselig()
+              if (!m || !Object.hasOwn(KOLONNER, tabell)) continue
+              const kolonner = m[2] === undefined ? KOLONNER[tabell] : m[2].split(',').map((k) => k.trim().replace(/^"(.*)"$/, '$1').toLowerCase())
+              const verdidel = streng ? m[3].replace(KONFLIKT, '') : m[3].replace(/\s+on\s+conflict[\s\S]*$/i, '')
+              const rader = [...verdidel.matchAll(TUPPEL)].map((t) => [...t[1].matchAll(/'((?:[^']|'')*)'/g)].map((x) => x[1].replace(/''/g, "'")))
+              if (streng && (kolonner.join() !== 'skjema' || rader.length === 0 || rader.some((r) => r.length !== 1) || verdidel.replace(TUPPEL, '').replace(/[\s,]/g, '') !== '')) uleselig()
+              for (const verdier of rader) {
                 const rad = Object.fromEntries(kolonner.map((k, i) => [k, verdier[i]]))
-                if (KOLONNER[mal[1]].includes('skjema') && rad.skjema === undefined) rad.skjema = 'public'
-                unntak[mal[1]].push(rad)
+                if (!streng && KOLONNER[tabell].includes('skjema') && rad.skjema === undefined) rad.skjema = 'public'
+                unntak[tabell].push(rad)
               }
             }
           }
