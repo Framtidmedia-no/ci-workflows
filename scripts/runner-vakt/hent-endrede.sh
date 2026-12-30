@@ -13,10 +13,10 @@ mkdir -p "$UT"
 # Midlertidige API-feil skal ikke gjøre en påkrevd sjekk rød: tre forsøk.
 gh_retry() { local i; for i in 1 2 3; do gh "$@" && return 0; sleep $((i * 2)); done; return 1; }
 : > "$UT/.liste"
-# Bare filer direkte i .github/workflows med trygt navn; alt annet (undermapper, «..», rare tegn) ignoreres.
+# Bare filer direkte i .github/workflows og .github/paakrevd (kilden til påkrevde arbeidsflyter, FRA-3259) med trygt navn; alt annet (undermapper, «..», rare tegn) ignoreres.
 # Én linje per fil: sti, status og patch (base64, fordi patchen har linjeskift; tom når API-et utelater den).
 gh_retry api --paginate "repos/$REPO/pulls/$PR_NUMMER/files?per_page=100" \
-  --jq '.[] | select(.status != "removed") | select(.filename | test("^\\.github/workflows/[A-Za-z0-9._-]+\\.ya?ml$")) | [.filename, .status, ((.patch // "") | @base64)] | @tsv' > "$UT/.kandidater"
+  --jq '.[] | select(.status != "removed") | select(.filename | test("^\\.github/(workflows|paakrevd)/[A-Za-z0-9._-]+\\.ya?ml$")) | [.filename, .status, ((.patch // "") | @base64)] | @tsv' > "$UT/.kandidater"
 antall=0
 while IFS=$'\t' read -r f status patch64; do
   [ -n "$f" ] || continue

@@ -19,3 +19,13 @@ jobs:
       fail-on-osv: true
     permissions:
       contents: read
+
+  # FRA-3259: org-rulesettet når ikke dette repoet, så runner-vakten kalles her også. Offentlig repo: ingen CI_RUNS_ON,
+  # så jobbene går til GitHub (egne runnere er stengt for offentlige repoer). Vakten sjekker endrede runs-on-linjer.
+  runner-vakt:
+    if: ${{ github.event_name == 'pull_request' }}
+    uses: ./.github/workflows/runner-vakt.yml
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read

@@ -533,7 +533,7 @@ Selvtest: `bash tests/tree-gronn.test.sh` (falsk `gh`, ingen nettverk) og `selvt
 
 Hostede GitHub-minutter er det som koster penger. Org-variabelen `CI_RUNS_ON` (`["self-hosted","framtid-ci"]`, bare private repoer)
 gir egne runnere, men en jobb med `runs-on: ubuntu-latest` ignorerer den og lekker minutter. `runner-vakt.yml` kjører på `pull_request`
-og leser **bare workflow-filer (`.github/workflows/*.yml|yaml`) som PR-en legger til eller endrer** (diff mot base fra PR-API-et).
+og leser **bare workflow-filer (`.github/workflows/` og `.github/paakrevd/`, `*.yml|yaml`) som PR-en legger til eller endrer** (diff mot base fra PR-API-et).
 Eksisterende filer PR-en ikke rører blokkerer aldri, så vi rydder gradvis. I en endret fil teller bare `runs-on`-linjer (i blokkform: listelinjer) som PR-en har lagt til eller endret, funnet fra `patch` i `pulls/<n>/files`. En Renovate-pinn som bare endrer en `uses:`-linje blir dermed aldri rød av en eldre bar `runs-on` i samme fil. Nye filer sjekkes helt, og mangler API-et `patch` (stor diff), sjekkes hele fila. Jobben henter aldri PR-kode: filene hentes som tekst via
 API-et (fra head-repoet, også for fork) og leses av `scripts/runner-vakt/hostet.mjs`.
 
@@ -541,6 +541,12 @@ For hver jobb med `runs-on` gir vakten `::error file=…,line=…` når verdien 
 også i liste- og blokkform) eller et uttrykk med en slik etikett, og den ikke
 - bruker `needs.<jobb>.outputs.etiketter` (velg-runner), `vars.CI_RUNS_ON` eller `inputs.runs-on`, eller
 - har `# hostet: <grunn>` på samme linje eller linja rett over (grunn er påkrevd).
+
+Samme feil gis for hostet runner som kommer inn bakveien (FRA-3259): `with: runs-on:` med bar etikett på en `uses:`-jobb,
+`default:` med bar etikett på workflow_call-inputen `runs-on`, og kall av `sikkerhet.yml` eller `supabase-live-drift.yml` uten
+`with: runs-on` (eldre pinner har `ubuntu-latest` som standardverdi). Vakten ser bare filer i repoet PR-en gjelder: en påkrevd
+arbeidsflyt fra organisasjonens regelsett sjekkes der kilden redigeres (`.github/paakrevd/`), og CodeQL standardoppsett er en
+repoinnstilling (`runner_type: labeled`, `runner_label: framtid-ci`), ikke en fil.
 
 `'ubuntu-latest'` som fallback inni FRA-2060-vakt-uttrykket er lov, siden uttrykket bruker etikettene. `uses:`-jobber har ingen `runs-on` og
 hoppes over. Selve vakten kjører på egne runnere via velg-runner-mønsteret (se «Egne jobber som bruker `velg-runner` direkte» under
