@@ -353,7 +353,7 @@ test('linearKlient: ukjent sak gir null, ID sendes til issueCreate, data går ba
 
 // ---------- workflowet ----------
 
-test('workflowet: ubetrodd PR-data aldri i ${{ }} i run:, minste rettigheter, hostet runner med begrunnelse', () => {
+test('workflowet: ubetrodd PR-data aldri i ${{ }} i run:, minste rettigheter, egne engangs-VM-er bak fork- og eiervakt', () => {
   const wf = readFileSync(new URL('../.github/workflows/dependency-sak.yml', import.meta.url), 'utf8')
   // PR-tittel og -tekst leses fra hendelsesfila i skriptet, aldri via uttrykk i workflowet.
   assert.doesNotMatch(wf, /\$\{\{[^}]*pull_request\.(title|body)/)
@@ -363,7 +363,7 @@ test('workflowet: ubetrodd PR-data aldri i ${{ }} i run:, minste rettigheter, ho
   }
   assert.match(wf, /^permissions:\n  contents: read\n/m)
   assert.doesNotMatch(wf, /:\s*write\b/, 'ingen skrive-rettigheter til GitHub')
-  assert.match(wf, /# hostet: [^\n]+\n\s+runs-on: ubuntu-latest/)
+  assert.match(wf, /runs-on: \$\{\{ \(vars\.CI_NODOVERLOP == 'true' \|\| github\.repository_owner != 'Framtidmedia-no' \|\| \(github\.event\.pull_request\.number/)
   assert.match(wf, /types: \[opened, reopened, labeled, closed\]/)
   assert.match(wf, /schedule:/)
   assert.match(wf, /workflow_call:/)

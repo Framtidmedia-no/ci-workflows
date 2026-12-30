@@ -226,8 +226,8 @@ Kundedata-nivået i sikkerhetsstandarden, som påkrevd PR-sjekk i repoer med Sup
    Start og opprydding er flyttet ut i actionene `supabase-start-portsikker` og `supabase-stopp-portsikker` (egen seksjon under),
    (skriptene start.sh/stopp.sh kjøres via `$GITHUB_ACTION_PATH`, så de er låst til samme SHA som actionen). `supabase-test.yml` har samme logikk innlinet, så kallerens SHA-pin av workflowen dekker koden; testen sjekker at innlinet og action er identiske. Bruk alltid 40-tegns SHA, aldri `@main`.
    **Runner:** `runs-on`-inputen er tom som standard og betyr kallerens `vars.CI_RUNS_ON` (egne runnere), ellers `ubuntu-latest`,
-   bak hele FRA-2060-vakten (samme uttrykk som `velg-runner.yml`: sentry/*, fork, bot, avhengighetsbranch og ukjent
-   hendelse går til GitHub; push og workflow_dispatch av mennesker går til egne runnere også på ubeskyttede refs, FRA-2460). Send `runs-on: '"ubuntu-latest"'` for å tvinge GitHub-runner.
+   bak hele FRA-2060-vakten (samme uttrykk som `velg-runner.yml`: fork og ukjent hendelse går til GitHub, utenfor
+   Framtidmedia-no også sentry/*, bot og avhengighetsbranch; push og workflow_dispatch av mennesker går til egne runnere også på ubeskyttede refs, FRA-2460). Send `runs-on: '"ubuntu-latest"'` for å tvinge GitHub-runner.
    De to jobbene er bevisst ikke slått sammen: begge sjekknavnene er påkrevd i Norbruk, publify og Elavit.
 
 Security Advisor er bevisst ikke en PR-gate (den krever prosjektet i skyen); den kjøres ved utrulling og ukentlig.
@@ -299,8 +299,8 @@ Apper som antar faste porter (`http://127.0.0.1:54321`, `...:54322`) må i stede
   database:
     needs: runner
     if: ${{ !cancelled() }}
-    # Egne runnere først, GitHub-runner som fallback, ved fork og for sentry/*-brancher (se «Egne jobber som bruker velg-runner direkte» under).
-    runs-on: ${{ startsWith(github.head_ref || github.ref_name, 'sentry/') && 'ubuntu-latest' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON(needs.runner.outputs.etiketter || '"ubuntu-latest"') }}
+    # Egne runnere først, GitHub-runner som fallback og ved fork (se «Egne jobber som bruker velg-runner direkte» under).
+    runs-on: ${{ (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON(needs.runner.outputs.etiketter || '"ubuntu-latest"') }}
     permissions:
       contents: read
     steps:
@@ -522,8 +522,9 @@ en jobb. Sparingen gjør ikke dette verre, men beskytter heller ikke mot det: ve
 Verifiser sparingen: `gh run view <id> --json jobs --jq '.jobs[] | [.name,.conclusion] | @tsv'` på en synk-PR skal vise `skipped` på de
 tunge jobbene, og Summary skal vise grunnen fra `tree-gronn`. En PR med endret kode skal vise `success`.
 
-`velg-runner.yml` (FRA-2460: alt på egne runnere, kø i stedet for overløp) sender fork, bot-kontoer (Renovate, Dependabot), `renovate/`-, `dependabot/`- og `sentry/`-brancher
-og ukjente hendelser til GitHub sine runnere. Push og `workflow_dispatch` av mennesker går til egne runnere, også på ubeskyttede refs. Overløp til GitHub er opt-in med repo-variabelen
+`velg-runner.yml` (FRA-2460: alt på egne runnere, kø i stedet for overløp) sender fork og ukjente hendelser til GitHub sine runnere. Utenfor Framtidmedia-no går også
+bot-kontoer (Renovate, Dependabot) og `renovate/`-, `dependabot/`- og `sentry/`-brancher dit, fordi runnerne der kan være persistente. I Framtidmedia-no er hver egen runner en
+engangs-VM (FRA-2464), så de går til egne runnere (FRA-3259). Det samme gjelder hemmelighetsjobbene i `sentry-agent.yml`, `sentry-lukk.yml`, `claude-review.yml` og `dependency-sak.yml`. Push og `workflow_dispatch` av mennesker går til egne runnere, også på ubeskyttede refs. Overløp til GitHub er opt-in med repo-variabelen
 `CI_TILLAT_OVERLOP=true` (`CI_ALDRI_OVERLOP=true` overstyrer den). Uten opt-in kjører selve valget på egne runnere og koster ingen hostet minuttjobb, og et oppslag som feiler gir egne runnere.
 Repoer med opt-in beholder én hostet valg-jobb, ellers ville valget stått i den samme køen. Når `hopp-over` er på, startes den ikke i det hele tatt.
 
@@ -564,8 +565,7 @@ Riktig måte å skrive en jobb på (lim inn, bytt `<sha>` med en SHA fra ci-work
     runs-on: ${{ (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON(needs.runner.outputs.etiketter || '"ubuntu-latest"') }}
 ```
 
-Skal jobben med vilje være hostet (må kjøre utenfor de egne runnerne, eller har hemmeligheter og ubetrodd innhold som ikke skal på
-delte persistente runnere), skriv grunnen:
+Skal jobben med vilje være hostet (den overvåker runnerne selv, eller er macOS), skriv grunnen:
 
 ```yaml
     # hostet: overvåker de egne runnerne og må kjøre utenfor dem

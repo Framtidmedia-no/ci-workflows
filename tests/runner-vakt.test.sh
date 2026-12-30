@@ -18,7 +18,7 @@ HOSTET='"ubuntu-latest"'
 ok=0
 velg() { # hendelse pr-nummer head-repo aldri-overløp [github-etiketter]
   local ut="$TMP/output"; : > "$ut"
-  env PATH="$TMP/bin:$PATH" GITHUB_OUTPUT="$ut" GITHUB_STEP_SUMMARY=/dev/null GITHUB_REPOSITORY="$R" GITHUB_RUN_ID=1 \
+  env PATH="$TMP/bin:$PATH" GITHUB_OUTPUT="$ut" GITHUB_STEP_SUMMARY=/dev/null GITHUB_REPOSITORY="$R" GITHUB_REPOSITORY_OWNER="${EIER-eier}" GITHUB_RUN_ID=1 \
     HENDELSE="$1" PR_NUMMER="$2" HEAD_REPO="$3" ALDRI_OVERLOP="$4" GITHUB_VALG="${5:-$HOSTET}" \
     BASE="$EGEN" TERSKEL=12 STATUS="${STATUS_T-}" TILLAT_OVERLOP="${TILLAT-}" GREN="${GREN_T-feature/x}" PR_FORFATTER_TYPE="${FORFATTER-User}" \
     SENDER_TYPE="${SENDER-User}" AKTOR="${AKTOR_T-utvikler}" UTLOSER="${UTLOSER_T-utvikler}" \
@@ -82,6 +82,20 @@ GH_FEIL=1 forvent "oppslag som feiler gir egne runnere uten opt-in" "$EGEN" pull
 GH_FEIL=1 TILLAT=true forvent "oppslag som feiler gir egne runnere også med opt-in" "$EGEN" pull_request 7 "$R" ""
 STATUS_T="$FULLT" TILLAT=true forvent "fullt med opt-in: fork går fortsatt til GitHub" "$HOSTET" pull_request 7 annen/fork ""
 FORFATTER=Bot forvent "bot kan ikke få egne runnere via github-etiketter" "$HOSTET" pull_request 7 "$R" true "$EGEN"
+
+# FRA-3259: egne runnere i Framtidmedia-no er engangs-VM-er (én per jobb), så bot-, avhengighets- og sentry-kjøringer går
+# dit. Bare den eieren: andres egne runnere kan være persistente. Fork og ukjente hendelser står fortsatt på GitHub.
+FM=Framtidmedia-no
+EIER=$FM FORFATTER=Bot forvent "FM: PR skrevet av bot bruker egne runnere" "$EGEN" pull_request 7 "$R" ""
+EIER=$FM AKTOR_T='renovate[bot]' forvent "FM: renovate[bot] som aktør bruker egne runnere" "$EGEN" pull_request 7 "$R" ""
+EIER=$FM GREN_T=renovate/x forvent "FM: renovate/-branch bruker egne runnere" "$EGEN" pull_request 7 "$R" ""
+EIER=$FM GREN_T=dependabot/npm/x forvent "FM: dependabot/-branch bruker egne runnere" "$EGEN" push "" "" ""
+EIER=$FM GREN_T=sentry/fix-1 forvent "FM: sentry/-branch bruker egne runnere" "$EGEN" pull_request 7 "$R" ""
+EIER=$FM forvent "FM: fork går fortsatt til GitHub" "$HOSTET" pull_request 7 annen/fork ""
+EIER=$FM FORFATTER=Bot forvent "FM: bot fra fork går til GitHub" "$HOSTET" pull_request 7 annen/fork "" "$EGEN"
+EIER=$FM forvent "FM: ukjent hendelse går til GitHub" "$HOSTET" repository_dispatch "" "" ""
+EIER=$FM NODOV=true GREN_T=renovate/x forvent "FM: nødventilen gjelder også renovate" "$HOSTET" pull_request 7 "$R" ""
+EIER=Gange-Rolv-AS GREN_T=renovate/x forvent "annen eier: renovate går fortsatt til GitHub" "$HOSTET" pull_request 7 "$R" ""
 
 # Selve valg-jobben skal ikke starte på egen runner for disse, og et krasjet valg skal aldri gi egen runner.
 linje="$(grep -E '^    runs-on:' "$WFD/velg-runner.yml")"
@@ -164,15 +178,14 @@ echo "  ok: lint-gate bruker oppdatert velg-runner"; ok=$((ok+1))
 
 # FRA-2460: alle jobber i gjenbrukbare workflows går bak vaktgruppen og vars.CI_RUNS_ON, unntatt sikkerhetsporter og
 # tester av GitHub-oppførsel. Disse står på GitHub og må ha en kommentar som sier hvorfor.
-CANON="(vars.CI_NODOVERLOP == 'true' || startsWith(github.head_ref || github.ref_name, 'sentry/') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/') || !contains(fromJSON('[\"pull_request\",\"push\",\"workflow_dispatch\",\"schedule\",\"merge_group\"]'), github.event_name)) && 'ubuntu-latest' ||"
+CANON="(vars.CI_NODOVERLOP == 'true' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || !contains(fromJSON('[\"pull_request\",\"push\",\"workflow_dispatch\",\"schedule\",\"merge_group\"]'), github.event_name) || (github.repository_owner != 'Framtidmedia-no' && (startsWith(github.head_ref || github.ref_name, 'sentry/') || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/')))) && 'ubuntu-latest' ||"
 CANON="${CANON//\\\"/\"}"
 FRITT="fromJSON(vars.CI_RUNS_ON || '\"ubuntu-latest\"')"
 # Antall jobber som bevisst blir på GitHub, per fil. Filer som ikke står her skal ha 0.
 blir_antall() { # fil -> antall (bash 3.2 på macOS har ikke assosiative arrayer)
   case "$1" in
-    claude-review.yml|codex-review.yml|dependency-sak.yml|doppler-synk.yml|runner-status.yml|sentry-lukk.yml|branch-sweep.yml|selvtest-ci-sparing.yml|selvtest-supabase.yml) echo 1 ;;
+    codex-review.yml|doppler-synk.yml|runner-status.yml|branch-sweep.yml|selvtest-ci-sparing.yml|selvtest-supabase.yml) echo 1 ;;
     selvtest.yml) echo 2 ;;
-    sentry-agent.yml) echo 6 ;;
     *) echo 0 ;;
   esac
 }
@@ -194,6 +207,13 @@ for f in "$WFD"/*.yml; do
   ok=$((ok+1))
 done
 echo "  ok: faste GitHub-jobber er kommentert og telt, resten følger vaktgruppen"
+HEMMELIG="runs-on: \${{ (vars.CI_NODOVERLOP == 'true' || github.repository_owner != 'Framtidmedia-no' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || $FRITT }}"
+for par in claude-review.yml:1 dependency-sak.yml:1 sentry-lukk.yml:1 sentry-agent.yml:6; do
+  [ "$(grep -cF "$HEMMELIG" "$WFD/${par%:*}")" = "${par#*:}" ] \
+    || { echo "FEILET: ${par%:*} skal ha ${par#*:} hemmelighetsjobber på egne VM-er med fork- og eiervakt" >&2; exit 1; }
+  ok=$((ok+1))
+done
+echo "  ok: hemmelighetsjobbene går til egne engangs-VM-er, fork og andre eiere til GitHub"
 for n in actionlint.yml selvtest-live-drift.yml selvtest-sikkerhet.yml; do
   grep -E '^[[:space:]]+runs-on:' "$WFD/$n" | grep -Fq "$CANON $FRITT" \
     || { echo "FEILET: $n mangler vaktgruppen + vars.CI_RUNS_ON" >&2; exit 1; }

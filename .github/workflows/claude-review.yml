@@ -50,8 +50,8 @@ permissions:
 jobs:
   review:
     name: Claude-review (rådgivende)
-    # hostet: Sikkerhetsport: engangsrunner, så en tidligere jobb på persistent runner ikke kan påvirke resultatet (FRA-2460).
-    runs-on: ubuntu-latest
+    # FRA-3259: egen engangs-VM i Framtidmedia-no (én per jobb, FRA-2464). Fork og andre eiere går til GitHub.
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || github.repository_owner != 'Framtidmedia-no' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 15
     if: >-
       github.event_name == 'pull_request' &&
