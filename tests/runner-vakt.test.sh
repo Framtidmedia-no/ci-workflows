@@ -151,7 +151,7 @@ for f in sikkerhet.yml supabase-test.yml lint-gate.yml; do
 done
 echo "  ok: sikkerhet, supabase-test og lint-gate følger runner-valget bak hele vakten"
 # Tom runs-on-input skal aldri krasje fromJSON i sikkerhet.yml (kallerens valg kan være tomt hvis runner-jobben feilet).
-[ "$(grep -cF "fromJSON(inputs.runs-on || '\"ubuntu-latest\"')" "$WFD/sikkerhet.yml")" = 3 ] \
+[ "$(grep -cF "fromJSON(inputs.runs-on || vars.CI_RUNS_ON || '\"ubuntu-latest\"')" "$WFD/sikkerhet.yml")" = 3 ] \
   || { echo "FEILET: sikkerhet.yml mangler fallback for tom runs-on i alle tre jobbene" >&2; exit 1; }
 echo "  ok: sikkerhet.yml tåler tom runs-on"; ok=$((ok+1))
 

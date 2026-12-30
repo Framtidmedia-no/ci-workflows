@@ -202,4 +202,80 @@ scen 16 "blokkform: annen linje endret, runs-on-listen urørt: grønn" 0 blokk.y
 scen 17 "kun slettede linjer (ingen + i patchen): grønn" 0 sik.yml modified \
   $'@@ -4,4 +4,3 @@\n   bygg:\n-    # gammel kommentar\n     runs-on: ubuntu-latest\n     steps:'
 
+# --- FRA-3259: hostet runner som kommer inn via gjenbrukte arbeidsflyter ---
+C=Framtidmedia-no/ci-workflows/.github/workflows
+
+fil medwith 'jobs:
+  a:
+    uses: '"$C"'/supabase-test.yml@abc
+    with:
+      runs-on: '"'"'"ubuntu-latest"'"'"''
+kjor "with.runs-on med bar hostet etikett feiler" 1 "line=5" "$W/medwith.yml"
+
+fil medvalg 'jobs:
+  a:
+    uses: '"$C"'/sikkerhet.yml@abc
+    with:
+      fail-on-osv: true
+      runs-on: ${{ vars.CI_RUNS_ON || '"'"'"ubuntu-latest"'"'"' }}
+  b:
+    uses: '"$C"'/supabase-live-drift.yml@abc
+    with:
+      runs-on: ${{ needs.runner.outputs.etiketter }}
+  c:
+    uses: '"$C"'/lint-gate.yml@abc'
+kjor "with.runs-on med runner-valg passerer, og lint-gate trenger det ikke" 0 - "$W/medvalg.yml"
+
+fil utenwith 'jobs:
+  a:
+    uses: '"$C"'/sikkerhet.yml@abc # main
+    permissions:
+      contents: read
+  b:
+    uses: '"$C"'/supabase-live-drift.yml@abc
+    with:
+      miljo: prd'
+kjor "sikkerhet og live-drift uten with.runs-on feiler (2 feil)" 1 "2 feil" "$W/utenwith.yml"
+kjor "uses-linja rapporteres" 1 "line=3" "$W/utenwith.yml"
+
+fil utenwithhostet 'jobs:
+  a:
+    # hostet: offentlig repo, gratis minutter
+    uses: '"$C"'/sikkerhet.yml@abc'
+kjor "# hostet: over uses-linja passerer" 0 - "$W/utenwithhostet.yml"
+
+fil standard 'on:
+  workflow_call:
+    inputs:
+      runs-on:
+        type: string
+        default: '"'"'"ubuntu-latest"'"'"'
+      annet:
+        default: ubuntu-latest
+jobs:
+  a:
+    runs-on: ${{ fromJSON(inputs.runs-on) }}'
+kjor "hostet standardverdi på input runs-on feiler (1 feil)" 1 "1 feil" "$W/standard.yml"
+kjor "standardverdi-linja rapporteres" 1 "line=6" "$W/standard.yml"
+
+fil standardtom 'on:
+  workflow_call:
+    inputs:
+      runs-on:
+        type: string
+        default: '"''"'
+jobs:
+  a:
+    runs-on: ${{ fromJSON(inputs.runs-on || vars.CI_RUNS_ON) }}'
+kjor "tom standardverdi passerer" 0 - "$W/standardtom.yml"
+
+# Påkrevde arbeidsflyter fra organisasjonens regelsett har kilden i .github/paakrevd/ (FRA-3259).
+mkdir -p "$TMP/fx/contents/.github/paakrevd"
+printf 'jobs:\n  a:\n    runs-on: ubuntu-latest\n' > "$TMP/fx/contents/.github/paakrevd/krav.yml"
+jq -n '[{filename:".github/paakrevd/krav.yml",status:"added"}]' > "$TMP/fx/files-30.json"
+mkdir -p "$TMP/ut30"
+PR_NUMMER=30 UT="$TMP/ut30" PATH="$TMP/bin:$PATH" bash "$HENT" > /dev/null 2>&1 || { echo "FEILET: hent-endrede (paakrevd)"; exit 1; }
+[ "$(cat "$TMP/ut30/.liste")" = ".github/paakrevd/krav.yml" ] || { echo "FEILET: .github/paakrevd/ hentes ikke"; cat "$TMP/ut30/.liste"; exit 1; }
+echo "  ok: påkrevd arbeidsflyt i .github/paakrevd/ sjekkes"; ok=$((ok+1))
+
 echo "runner-vakt-hostet: $ok sjekker ok"
