@@ -1,4 +1,4 @@
-# Portsikker `supabase start` for delte, persistente self-hosted runnere (FRA-2339).
+# Portsikker `supabase start` for runnere der flere jobber kan dele Docker-daemon (FRA-2339).
 #
 # Flere jobber deler Docker-daemonen på framtid-ci-2/-3. Standard `supabase start` binder faste porter (54321 ...) og gir
 # containere/nettverk/volumer navn etter project_id i config.toml, så to samtidige kjøringer kolliderer. Denne actionen:

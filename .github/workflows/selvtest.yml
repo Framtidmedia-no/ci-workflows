@@ -134,7 +134,7 @@ jobs:
       - run: node --test tests/dependency-sak.test.mjs
   safe-chain:
     name: Aikido Safe Chain blokkerer malware ved install (lint-gate, sentry-agent)
-    # hostet: Må på GitHub: legger malware-shims i PATH og installerer et testpakke-malware, så det skal ikke skje på en persistent runner (FRA-2460).
+    # hostet: Må på GitHub: legger malware-shims i PATH og installerer et testpakke-malware, så det skal ikke skje på egen maskinvare (FRA-2460).
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

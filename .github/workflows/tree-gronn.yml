@@ -19,8 +19,8 @@
 #      - Hver jobb i `bevis-jobber` må ha `success`. En hoppet jobb er `skipped`, så et hopp blir aldri bevis
 #        for neste hopp.
 #      - PR-kjøringer teller aldri her: de styres av PR-ens egen workflow-fil og tester et tree vi ikke kan se.
-#      - Alle vellykkede jobber i beviset må ha kjørt på GitHub sine engangsrunnere. De egne runnerne er persistente,
-#        så PR-kode kan ha lagt igjen noe som gjør en senere kjøring falskt grønn. Runner-gruppen avgjør, ikke etiketter,
+#      - Alle vellykkede jobber i beviset må ha kjørt på GitHub sine engangsrunnere. Egne runnere godtas ikke som bevis:
+#        etiketter alene sier ikke at runneren startet ren. Runner-gruppen avgjør, ikke etiketter,
 #        som en egen runner kan sette selv. Av samme grunn kjører selve avgjørelsen hostet når sparing er på.
 #
 #    Retarget: en PR kan flyttes fra dev til main uten ny commit, og sjekkene følger head-SHA-en. Konsumenten må derfor

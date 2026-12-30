@@ -98,14 +98,14 @@ jobs:
           # >>> velg
           valg="$GITHUB_VALG"
           grunn="ingen self-hosted konfigurert"
-          # FRA-2060: fork-kode skal aldri på de persistente runnerne. Gjelder pull_request og pull_request_target,
+          # FRA-2060: fork-kode skal aldri på egne runnere. Gjelder pull_request og pull_request_target,
           # og et tomt head-repo (slettet fork) regnes som fork.
           er_fork=false
           case "$HENDELSE" in
             pull_request|pull_request_target) [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ] || er_fork=true ;;
             *) if [ -n "${PR_NUMMER:-}" ] && [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then er_fork=true; fi ;;
           esac
-          # FRA-2060: egne runnere er persistente. Alt som kjører tredjepartskode holdes unna. FRA-2460: push og
+          # FRA-2060: ukjente hendelser holdes unna egne runnere. FRA-2460: push og
           # workflow_dispatch på ubeskyttede refs av mennesker er vanlig utviklingsarbeid og går til egne runnere. Listen over hendelser er en tillatelsesliste: alt ukjent går til GitHub.
           hostet_grunn=""
           [ "$er_fork" = "true" ] && hostet_grunn="PR fra fork"

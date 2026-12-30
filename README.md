@@ -256,8 +256,8 @@ exceeded») og skriver `SUPABASE_INTERNAL_IMAGE_REGISTRY` til `GITHUB_ENV`, så 
 samme. En verdi jobben alt har satt, beholdes. Actionen kan ikke lese `vars`, så for å kunne bytte register uten ny SHA-pin sender
 kalleren `image-registry: ${{ vars.SUPABASE_IMAGE_REGISTRY }}`.
 
-To composite actions for repoenes egne Supabase-jobber (database-/integrasjonstester, E2E) på de delte, persistente
-runnerne (framtid-ci-2/-3, én Docker-daemon). Standard `supabase start` binder faste porter (54321/54322 ...) og navngir containere,
+To composite actions for repoenes egne Supabase-jobber (database-/integrasjonstester, E2E) på runnere der flere jobber
+kan dele Docker-daemon (egne runnere i Framtidmedia-no er nå én VM per jobb). Standard `supabase start` binder faste porter (54321/54322 ...) og navngir containere,
 nettverk og volumer etter `project_id`, så to samtidige jobber kolliderer. Actionene er samme logikk som `supabase-test.yml` bruker
 (den kaller dem selv), så det finnes bare én kopi: unikt `project_id` (`<repo>-<run_id>-<attempt>-<pid>-<tilfeldig>`), tilfeldige
 ledige porter (20000-31999) for alle tjenester skrevet inn i jobbens kopi av `supabase/config.toml`, nye porter og nytt forsøk
@@ -413,7 +413,7 @@ Rekkefølge med `sparing: true`, og ved all tvil kjøres alt:
 2. Bare dokumentasjon (`docs/**/*.md|txt` og `*.md` på rot, ikke `CLAUDE.md`/`AGENTS.md`/`.mdx`): hopp over tunge jobber.
 3. Samme tree-SHA har en fullført **push**-kjøring av samme workflow på en beskyttet branch, der hver jobb i `bevis-jobber`
    har `success`, og alle vellykkede jobber kjørte på **GitHub sine runnere**: hopp over tunge jobber. PR-kjøringer, hoppede jobber
-   og kjøringer på egne runnere er aldri bevis. De egne runnerne er persistente, så et repo som kjører på dem får docs- og
+   og kjøringer på egne runnere er aldri bevis. Egne runnere godtas ikke som bevis, så et repo som kjører på dem får docs- og
    Supabase-hopp, men ikke gjenbruk av tree.
 4. Ellers kjører tunge jobber. Supabase hoppes over bare når ingen filer under `supabase/` er endret.
 
