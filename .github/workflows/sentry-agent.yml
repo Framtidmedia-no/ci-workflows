@@ -102,8 +102,8 @@ env:
 jobs:
   triage:
     name: Triage (bare lesing)
-    # FRA-3259: egen engangs-VM i Framtidmedia-no (én per jobb, FRA-2464). Fork og andre eiere går til GitHub.
-    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || github.repository_owner != 'Framtidmedia-no' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    # hostet: Sikkerhetsport: harden-runner sperrer utgående trafikk bare på GitHubs runnere (gratisversjonen), og jobben leser ubetrodd tekst (FRA-3259).
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
@@ -552,7 +552,7 @@ jobs:
     needs: triage
     if: (needs.triage.outputs.kjor == 'true' || needs.triage.outputs.koble_kun == 'true') && needs.triage.outputs.linear_uuid != ''
     # FRA-3259: egen engangs-VM i Framtidmedia-no (én per jobb, FRA-2464). Fork og andre eiere går til GitHub.
-    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || github.repository_owner != 'Framtidmedia-no' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || github.repository_owner != 'Framtidmedia-no' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group","repository_dispatch"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -587,8 +587,8 @@ jobs:
     name: Fiks (agent, leverer bare en patch)
     needs: triage
     if: needs.triage.outputs.fiks == 'true'
-    # FRA-3259: egen engangs-VM i Framtidmedia-no (én per jobb, FRA-2464). Fork og andre eiere går til GitHub.
-    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || github.repository_owner != 'Framtidmedia-no' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    # hostet: Sikkerhetsport: harden-runner sperrer utgående trafikk bare på GitHubs runnere (gratisversjonen), og jobben leser ubetrodd tekst (FRA-3259).
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
       contents: read
@@ -772,7 +772,7 @@ jobs:
     needs: [triage, fiks]
     if: needs.fiks.outputs.patch != ''
     # FRA-3259: egen engangs-VM i Framtidmedia-no (én per jobb, FRA-2464). Fork og andre eiere går til GitHub.
-    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || github.repository_owner != 'Framtidmedia-no' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || github.repository_owner != 'Framtidmedia-no' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group","repository_dispatch"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -902,7 +902,7 @@ jobs:
     # Bare når repoets CI ikke gir hemmeligheter til agentens kode (ci_trygg). Ellers pushes ingenting.
     if: needs.bevis.outputs.testbevis == 'true' && needs.triage.outputs.push == 'true'
     # FRA-3259: egen engangs-VM i Framtidmedia-no (én per jobb, FRA-2464). Fork og andre eiere går til GitHub.
-    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || github.repository_owner != 'Framtidmedia-no' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || github.repository_owner != 'Framtidmedia-no' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group","repository_dispatch"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -999,7 +999,7 @@ jobs:
     needs: [triage, fiks, bevis, publiser]
     if: always() && needs.triage.outputs.kjor == 'true'
     # FRA-3259: egen engangs-VM i Framtidmedia-no (én per jobb, FRA-2464). Fork og andre eiere går til GitHub.
-    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || github.repository_owner != 'Framtidmedia-no' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || github.repository_owner != 'Framtidmedia-no' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group","repository_dispatch"]'), github.event_name)) && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 45
     permissions:
       contents: read

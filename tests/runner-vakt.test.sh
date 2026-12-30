@@ -185,7 +185,7 @@ FRITT="fromJSON(vars.CI_RUNS_ON || '\"ubuntu-latest\"')"
 blir_antall() { # fil -> antall (bash 3.2 på macOS har ikke assosiative arrayer)
   case "$1" in
     codex-review.yml|doppler-synk.yml|runner-status.yml|branch-sweep.yml|selvtest-ci-sparing.yml|selvtest-supabase.yml) echo 1 ;;
-    selvtest.yml) echo 2 ;;
+    selvtest.yml|sentry-agent.yml) echo 2 ;;
     *) echo 0 ;;
   esac
 }
@@ -207,12 +207,26 @@ for f in "$WFD"/*.yml; do
   ok=$((ok+1))
 done
 echo "  ok: faste GitHub-jobber er kommentert og telt, resten følger vaktgruppen"
-HEMMELIG="runs-on: \${{ (vars.CI_NODOVERLOP == 'true' || github.repository_owner != 'Framtidmedia-no' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || $FRITT }}"
-for par in claude-review.yml:1 dependency-sak.yml:1 sentry-lukk.yml:1 sentry-agent.yml:6; do
-  [ "$(grep -cF "$HEMMELIG" "$WFD/${par%:*}")" = "${par#*:}" ] \
-    || { echo "FEILET: ${par%:*} skal ha ${par#*:} hemmelighetsjobber på egne VM-er med fork- og eiervakt" >&2; exit 1; }
+hemmelig() { # $1 = hendelsesliste
+  printf '%s' "runs-on: \${{ (vars.CI_NODOVERLOP == 'true' || github.repository_owner != 'Framtidmedia-no' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || !contains(fromJSON('$1'), github.event_name)) && 'ubuntu-latest' || $FRITT }}"
+}
+VANLIGE='["pull_request","push","workflow_dispatch","schedule","merge_group"]'
+# sentry-agent startes av repository_dispatch (krever skrivetilgang til repoet).
+AGENT='["pull_request","push","workflow_dispatch","schedule","merge_group","repository_dispatch"]'
+for par in "claude-review.yml:1:$VANLIGE" "dependency-sak.yml:1:$VANLIGE" "sentry-lukk.yml:1:$VANLIGE" "sentry-agent.yml:4:$AGENT"; do
+  IFS=: read -r fil antall liste <<< "$par"
+  [ "$(grep -cF "$(hemmelig "$liste")" "$WFD/$fil")" = "$antall" ] \
+    || { echo "FEILET: $fil skal ha $antall hemmelighetsjobber på egne VM-er med fork-, eier- og hendelsesvakt" >&2; exit 1; }
   ok=$((ok+1))
 done
+# harden-runner gjør ingenting på egne runnere (gratisversjonen), så en jobb som bruker den må være hostet.
+for f in "$WFD"/*.yml; do
+  uten=$(awk '/^  [A-Za-z0-9_-]+:[[:space:]]*$/{ if (h && !u) n++; h=0; u=0 }
+    /^    runs-on: ubuntu-latest[[:space:]]*$/{u=1} /uses:[[:space:]]*step-security\/harden-runner@/{h=1}
+    END{ if (h && !u) n++; print n+0 }' "$f")
+  [ "$uten" = "0" ] || { echo "FEILET: $(basename "$f") har $uten jobb(er) med harden-runner som ikke er fast hostet" >&2; exit 1; }
+done
+ok=$((ok+1))
 echo "  ok: hemmelighetsjobbene går til egne engangs-VM-er, fork og andre eiere til GitHub"
 for n in actionlint.yml selvtest-live-drift.yml selvtest-sikkerhet.yml; do
   grep -E '^[[:space:]]+runs-on:' "$WFD/$n" | grep -Fq "$CANON $FRITT" \
