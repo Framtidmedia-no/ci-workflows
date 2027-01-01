@@ -95,7 +95,12 @@ EIER=$FM forvent "FM: fork går fortsatt til GitHub" "$HOSTET" pull_request 7 an
 EIER=$FM FORFATTER=Bot forvent "FM: bot fra fork går til GitHub" "$HOSTET" pull_request 7 annen/fork "" "$EGEN"
 EIER=$FM forvent "FM: ukjent hendelse går til GitHub" "$HOSTET" repository_dispatch "" "" ""
 EIER=$FM NODOV=true GREN_T=renovate/x forvent "FM: nødventilen gjelder også renovate" "$HOSTET" pull_request 7 "$R" ""
-EIER=Gange-Rolv-AS GREN_T=renovate/x forvent "annen eier: renovate går fortsatt til GitHub" "$HOSTET" pull_request 7 "$R" ""
+EIER=annen-org GREN_T=renovate/x forvent "annen eier: renovate går fortsatt til GitHub" "$HOSTET" pull_request 7 "$R" ""
+# FRA-3355: Gange-Rolv-AS har de samme engangs-VM-ene som Framtidmedia-no, så bot-brancher går dit. Fork gjør aldri det.
+EIER=Gange-Rolv-AS GREN_T=renovate/x forvent "Gange-Rolv: renovate-branch bruker egne runnere" "$EGEN" pull_request 7 "$R" ""
+EIER=gange-rolv-as FORFATTER=Bot SENDER=Bot AKTOR_T='renovate[bot]' forvent "Gange-Rolv: bot-konto bruker egne runnere" "$EGEN" pull_request 7 "$R" ""
+EIER=Gange-Rolv-AS forvent "Gange-Rolv: fork går til GitHub" "$HOSTET" pull_request 7 annen/fork ""
+EIER=Gange-Rolv-AS forvent "Gange-Rolv: ukjent hendelse går til GitHub" "$HOSTET" issue_comment "" "" ""
 
 # Selve valg-jobben skal ikke starte på egen runner for disse, og et krasjet valg skal aldri gi egen runner.
 linje="$(grep -E '^    runs-on:' "$WFD/velg-runner.yml")"
@@ -178,7 +183,7 @@ echo "  ok: lint-gate bruker oppdatert velg-runner"; ok=$((ok+1))
 
 # FRA-2460: alle jobber i gjenbrukbare workflows går bak vaktgruppen og vars.CI_RUNS_ON, unntatt sikkerhetsporter og
 # tester av GitHub-oppførsel. Disse står på GitHub og må ha en kommentar som sier hvorfor.
-CANON="(vars.CI_NODOVERLOP == 'true' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || !contains(fromJSON('[\"pull_request\",\"push\",\"workflow_dispatch\",\"schedule\",\"merge_group\"]'), github.event_name) || (github.repository_owner != 'Framtidmedia-no' && (startsWith(github.head_ref || github.ref_name, 'sentry/') || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/')))) && 'ubuntu-latest' ||"
+CANON="(vars.CI_NODOVERLOP == 'true' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || !contains(fromJSON('[\"pull_request\",\"push\",\"workflow_dispatch\",\"schedule\",\"merge_group\"]'), github.event_name) || (github.repository_owner != 'Framtidmedia-no' && github.repository_owner != 'Gange-Rolv-AS' && (startsWith(github.head_ref || github.ref_name, 'sentry/') || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/')))) && 'ubuntu-latest' ||"
 CANON="${CANON//\\\"/\"}"
 FRITT="fromJSON(vars.CI_RUNS_ON || '\"ubuntu-latest\"')"
 # Antall jobber som bevisst blir på GitHub, per fil. Filer som ikke står her skal ha 0.
@@ -219,6 +224,10 @@ for par in "claude-review.yml:1:$VANLIGE" "dependency-sak.yml:1:$VANLIGE" "sentr
     || { echo "FEILET: $fil skal ha $antall hemmelighetsjobber på egne VM-er med fork-, eier- og hendelsesvakt" >&2; exit 1; }
   ok=$((ok+1))
 done
+# Gange-Rolv-kode skal aldri sendes til Anthropic-API-et.
+grep -Fq "github.repository_owner != 'Gange-Rolv-AS' &&" "$WFD/claude-review.yml" \
+  || { echo "FEILET: claude-review.yml må hoppe over Gange-Rolv-AS" >&2; exit 1; }
+ok=$((ok+1))
 # harden-runner gjør ingenting på egne runnere (gratisversjonen), så en jobb som bruker den må være hostet.
 for f in "$WFD"/*.yml; do
   uten=$(awk '/^  [A-Za-z0-9_-]+:[[:space:]]*$/{ if (h && !u) n++; h=0; u=0 }
