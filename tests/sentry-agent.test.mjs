@@ -3,7 +3,7 @@
 // Kjøres med: node --test tests/sentry-agent.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -127,6 +127,66 @@ const hendelse = {
     { type: 'request', data: { headers: [['Authorization', 'Bearer req-hemmelig']] } },
   ],
 }
+
+test('sentry-agent.yml: bare Sentry-hendelser med entydig production går videre til triage', async (t) => {
+  const wf = readFileSync(new URL('../.github/workflows/sentry-agent.yml', import.meta.url), 'utf8')
+  const steg = wf.match(/^        id: sentry\n[\s\S]*?^        run: \|\n((?:^          .*\n)+)/m)
+  assert.ok(steg, 'finner run-blokken for Sentry-oppslaget')
+  assert.match(wf, /id: finn\n        if: steps\.sentry\.outputs\.kjor == 'true'/)
+  const api = `
+    curl() {
+      case "\${!#}" in
+        https://sentry.invalid/api/0/organizations/test-org/issues/123/)
+          printf '%s' "$SAK_JSON"; return "$SAK_STATUS" ;;
+        https://sentry.invalid/api/0/organizations/test-org/issues/123/events/latest/)
+          printf '%s' "$HENDELSE_JSON"; return "$HENDELSE_STATUS" ;;
+        *) return 1 ;;
+      esac
+    }
+  `
+  const tag = (value) => ({ key: 'environment', value })
+  const hendelse = (...tags) => JSON.stringify({ tags })
+  for (const [navn, respons, kjor, sakStatus = 0, hendelseStatus = 0] of [
+    ['production', hendelse(tag('production')), true],
+    ['preview', hendelse(tag('preview')), false],
+    ['development', hendelse(tag('development')), false],
+    ['ukjent miljø', hendelse(tag('prod')), false],
+    ['manglende tagg', hendelse(), false],
+    ['mangler tags-felt', '{}', false],
+    ['motstridende miljøtagger', hendelse(tag('production'), tag('preview')), false],
+    ['ugyldig JSON', '{', false],
+    ['feil ved saksoppslag', hendelse(tag('production')), false, 22],
+    ['feil ved hendelsesoppslag', hendelse(tag('production')), false, 0, 28],
+  ]) {
+    await t.test(navn, () => {
+      const dir = mkdtempSync(join(realpathSync(tmpdir()), 'sentry-miljo-'))
+      try {
+        cpSync(new URL('../scripts/sentry-agent', import.meta.url), join(dir, 'scripts/sentry-agent'), { recursive: true })
+        writeFileSync(join(dir, 'sentry-repoer.json'), JSON.stringify({ eksempel: { repo: 'test-org/eksempel', agent: true } }))
+        const output = join(dir, 'output')
+        writeFileSync(output, '')
+        const res = spawnSync('bash', ['-c', `${api}\n${steg[1]}`], {
+          encoding: 'utf8',
+          env: {
+            PATH: process.env.PATH,
+            ISSUE_ID: '123', SLUG: 'eksempel', REPO: 'test-org/eksempel', SA: dir,
+            RUNNER_TEMP: dir, GITHUB_OUTPUT: output,
+            SENTRY_API: 'https://sentry.invalid/api/0', SENTRY_ORG: 'test-org', SENTRY_READ_TOKEN: 'test',
+            SAK_JSON: JSON.stringify({ project: { slug: 'eksempel' }, firstSeen: new Date().toISOString() }),
+            HENDELSE_JSON: respons, SAK_STATUS: String(sakStatus), HENDELSE_STATUS: String(hendelseStatus),
+          },
+        })
+        const verdier = readFileSync(output, 'utf8')
+        if (kjor) assert.equal(res.status, 0, res.stderr)
+        assert.equal(verdier.includes('kjor=true\n'), kjor, verdier + res.stdout + res.stderr)
+        assert.equal(existsSync(join(dir, 'hendelse.json')), kjor)
+        assert.equal(verdier.includes('sentry_url='), kjor)
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    })
+  }
+})
 
 test('rensHendelse fjerner user/headers/contexts', () => {
   const r = rensHendelse(hendelse)

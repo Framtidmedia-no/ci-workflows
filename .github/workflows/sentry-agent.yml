@@ -16,7 +16,8 @@
 #
 # Jobber, hver med minst mulig:
 #   triage:    kill switch, dagstak (kjøringer i dag), Sentry (lesetoken), opphavssjekk (sjekkOpphav: riktig prosjekt, riktig repo,
-#              ikke eldre enn 7 dager uten regresjon), rensing, Claude med bare Read/Grep/Glob, validering, Linear.
+#              ikke eldre enn 7 dager uten regresjon), miljøsjekk av siste hendelse, rensing,
+#              Claude med bare Read/Grep/Glob, validering, Linear.
 #              Her finnes den UBETRODDE hendelsesteksten: DSN-en er offentlig, og n8n-webhooken har ingen signatur.
 #   fiks:      ser bare validert triage-JSON. Avhengighetene installeres FØR Claude. Claude kjører bak harden-runner
 #              (egress block). Jobben får aldri app-tokenet og leverer bare en patch (job output).
@@ -288,6 +289,14 @@ jobs:
           url=$(jq -r '.permalink // ""' "$RUNNER_TEMP/sak.json")
           [[ "$url" =~ ^https://[a-z0-9.-]+\.sentry\.io/[A-Za-z0-9/_.-]+/?$ ]] || url="https://$SENTRY_ORG.sentry.io/issues/$ISSUE_ID/"
           sentry "issues/$ISSUE_ID/events/latest/" > "$RUNNER_TEMP/hendelse-raa.json"
+          # Dispatchen identifiserer saken. Sjekk miljøet på samme hendelse som skal brukes i triage.
+          if ! jq -e -s 'length == 1 and (.[0].tags | type == "array" and
+            (map(select(.key == "environment") | .value) == ["production"]))' \
+            "$RUNNER_TEMP/hendelse-raa.json" >/dev/null 2>&1; then
+            rm -f "$RUNNER_TEMP/hendelse-raa.json"
+            echo "::notice::Siste Sentry-hendelse har ikke entydig miljø production. Hopper over."
+            echo "kjor=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           node "$SA/scripts/sentry-agent/rens-hendelse.mjs" < "$RUNNER_TEMP/hendelse-raa.json" > "$RUNNER_TEMP/hendelse.json"
           rm -f "$RUNNER_TEMP/hendelse-raa.json"
           # Kort, trygt navn til branchen (Sentrys shortId, f.eks. FRAMTID-CRM-1A).
