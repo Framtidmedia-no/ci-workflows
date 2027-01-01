@@ -209,6 +209,12 @@ printf '%s\n' 'jobs:
       contents: read' > "$TMP/fx/contents/$HDR/pinn.yml"
 scen 18 "Renovate oppdaterer bare pinnen på et eksisterende kall uten runs-on: grønn" 0 pinn.yml modified \
   $'@@ -2,4 +2,4 @@\n   a:\n-    uses: Framtidmedia-no/ci-workflows/.github/workflows/sikkerhet.yml@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # gammel pinn\n+    uses: Framtidmedia-no/ci-workflows/.github/workflows/sikkerhet.yml@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb # main\n     permissions:\n       contents: read'
+scen 21 "SHA-bytte med with.runs-on slettet i samme jobb: rød" 1 pinn.yml modified \
+  $'@@ -2,6 +2,4 @@\n   a:\n-    uses: Framtidmedia-no/ci-workflows/.github/workflows/sikkerhet.yml@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # gammel pinn\n+    uses: Framtidmedia-no/ci-workflows/.github/workflows/sikkerhet.yml@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb # main\n     permissions:\n       contents: read\n-    with:\n-      runs-on: self-hosted'
+scen 22 "SHA-bytte med with.runs-on slettet i en egen hunk: rød" 1 pinn.yml modified \
+  $'@@ -3 +3 @@\n-    uses: Framtidmedia-no/ci-workflows/.github/workflows/sikkerhet.yml@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # gammel pinn\n+    uses: Framtidmedia-no/ci-workflows/.github/workflows/sikkerhet.yml@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb # main\n@@ -6,2 +5,0 @@\n-    with:\n-      runs-on: self-hosted'
+scen 23 "SHA-bytte med en annen jobb slettet: grønn" 0 pinn.yml modified \
+  $'@@ -3 +3 @@\n-    uses: Framtidmedia-no/ci-workflows/.github/workflows/sikkerhet.yml@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # gammel pinn\n+    uses: Framtidmedia-no/ci-workflows/.github/workflows/sikkerhet.yml@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb # main\n@@ -6,2 +5,0 @@\n-  b:\n-    runs-on: self-hosted'
 scen 19 "bytte til en annen gjenbrukbar workflow uten runs-on: rød" 1 pinn.yml modified \
   $'@@ -2,4 +2,4 @@\n   a:\n-    uses: Framtidmedia-no/ci-workflows/.github/workflows/ssrf-drift.yml@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n+    uses: Framtidmedia-no/ci-workflows/.github/workflows/sikkerhet.yml@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb # main\n     permissions:\n       contents: read'
 scen 20 "runner-unntaket fjernes samtidig med pinnen: rød" 1 pinn.yml modified \

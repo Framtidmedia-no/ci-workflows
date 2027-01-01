@@ -11,26 +11,54 @@ function bareRefEndret(gammel, ny) {
   return fra && til && fra[1] === til[1] && fra[3] === til[3] && fra[4] !== til[4] && !/#\s*hostet:\s*\S/i.test(gammel);
 }
 
-export function leggTilteLinjer(patch) {
-  const ut = [];
+function innrykk(linje) {
+  return linje.length - linje.trimStart().length;
+}
+
+// Bruk hele head-fila for å finne jobben, også når diffen har flere hunks i samme jobb.
+function jobbGrenser(linjer, kall) {
+  const kallInnrykk = innrykk(linjer[kall - 1]);
+  const erGrense = (linje) => /^\s*[^\s#]/.test(linje) && innrykk(linje) < kallInnrykk;
+  let start = kall - 1;
+  while (start > 0 && !erGrense(linjer[start - 1])) start--;
+  let neste = kall + 1;
+  while (neste <= linjer.length && !erGrense(linjer[neste - 1])) neste++;
+  return { start, neste };
+}
+
+export function leggTilteLinjer(patch, tekst) {
+  const lagtTil = [];
+  const slettet = [];
   let ny = 0;
   const linjer = patch.split('\n');
-  for (const [i, linje] of linjer.entries()) {
-    const h = linje.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
-    if (h) { ny = Number(h[1]); continue; }
+  for (const linje of linjer) {
+    const h = linje.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/);
+    // I en hunk uten nye linjer peker start på linja før den slettede blokka.
+    if (h) { ny = Number(h[1]) + (h[2] === '0' ? 1 : 0); continue; }
     if (ny === 0) continue;
     if (linje.startsWith('+')) {
-      const forrige = linjer[i - 1] ?? '';
-      // Behold linja i sjekken hvis diffen også kan ha flyttet kallet eller endret runner-oppsettet.
-      const enkeltBytte = forrige.startsWith('-') && !/^[+-]/.test(linjer[i - 2] ?? '') && !/^[+-]/.test(linjer[i + 1] ?? '');
-      if (!enkeltBytte || !bareRefEndret(forrige.slice(1), linje.slice(1))) ut.push(ny);
-      ny++;
-    } else if (linje.startsWith('-') || linje.startsWith('\\')) continue;
-    else ny++;
+      lagtTil.push({ nummer: ny++, tekst: linje.slice(1) });
+    } else if (linje.startsWith('-')) {
+      slettet.push({ nummer: ny, tekst: linje.slice(1) });
+    } else if (linje.startsWith(' ')) ny++;
   }
-  return ut;
+
+  const head = tekst.split(/\r?\n/);
+  if (head.at(-1) === '') head.pop();
+  return lagtTil.filter((linje) => {
+    const gammel = slettet.find((rad) => rad.nummer === linje.nummer && bareRefEndret(rad.tekst, linje.tekst));
+    if (!gammel || head[linje.nummer - 1] !== linje.tekst) return true;
+    const { start, neste } = jobbGrenser(head, linje.nummer);
+    if (start === 0) return true;
+    const annenLagtTil = lagtTil.some((rad) => rad !== linje && rad.nummer >= start && rad.nummer < neste);
+    const annenSletting = slettet.some((rad) => rad !== gammel && rad.nummer > start && rad.nummer < neste);
+    // En sletting på neste jobbnøkkel hører til denne jobben hvis den begynner inni den.
+    const slettingVedSlutt = slettet.find((rad) => rad.nummer === neste && rad.tekst.trim());
+    return annenLagtTil || annenSletting ||
+      (slettingVedSlutt && innrykk(slettingVedSlutt.tekst) > innrykk(head[start - 1]));
+  }).map((linje) => linje.nummer);
 }
 
 if (process.argv[1]?.endsWith('patch-linjer.mjs')) {
-  process.stdout.write(leggTilteLinjer(readFileSync(0, 'utf8')).join(',') + '\n');
+  process.stdout.write(leggTilteLinjer(readFileSync(0, 'utf8'), readFileSync(process.argv[2], 'utf8')).join(',') + '\n');
 }
