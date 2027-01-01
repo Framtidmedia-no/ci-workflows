@@ -67,7 +67,7 @@ jobs:
       # supabase/setup-cli v3.0.1, pinnet til commit-SHA
       - uses: supabase/setup-cli@45a513f8c64c0bc8e0e3dfe572b5c95be85f6359
         with:
-          version: 2.115.0
+          version: 2.122.1
       - id: supabase
         uses: ./.github/actions/supabase-start-portsikker
         with:
