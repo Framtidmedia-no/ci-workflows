@@ -14,7 +14,7 @@
 // Ubetrodd data (PR-tittel, PR-tekst, labels) leses fra hendelsesfila og GitHub-API-et her, aldri via ${{ }} i run:.
 //
 // CLI (i workflowet): node scripts/dependency-sak/sak.mjs
-//   env: LINEAR_API_KEY, GH_TOKEN, REPO, TEAM_KEY, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH
+//   env: LINEAR_API_KEY, GH_TOKEN, REPO, TEAM_KEY, MODUS, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH
 import { createHash } from 'node:crypto'
 import { readFileSync, appendFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -277,20 +277,22 @@ async function prLukket(ctx, pr) {
 }
 
 /** Hovedlogikk, uavhengig av Linear- og GitHub-klientene (de injiseres i testene). */
-export async function kjor({ hendelse, event, repo, teamKey, linear, github, naa = Date.now(), logg = console.log }) {
+export async function kjor({ modus, hendelse, event, repo, teamKey, linear, github, naa = Date.now(), logg = console.log }) {
+  if (modus !== 'samlesak' && modus !== 'enkeltsaker') throw new Error('Ugyldig MODUS')
   if (!REPO_RE.test(repo ?? '')) throw new Error('Ugyldig REPO')
   if (!/^[A-Za-z0-9]{1,10}$/.test(teamKey ?? '')) throw new Error('Ugyldig team-nøkkel')
   const team = await linear.team(teamKey)
   if (!team) throw new Error(`Fant ikke Linear-team ${teamKey}`)
   const ctx = { linear, github, repo, team, logg }
 
+  // Bare jobber med repoets felles lås får lese og synke listen. PR-hendelsen kan være eldre enn listen.
+  if (modus === 'samlesak') return synkMajors(ctx, await github.apnePrer(repo))
+
   if (hendelse === 'pull_request') {
     const pr = event?.pull_request
     if (!erRenovate(pr)) return logg('Ikke en Renovate-PR')
-    if (event.action === 'closed') await prLukket(ctx, pr)
-    else if (erMajor(pr) && erSikkerhet(pr)) await perPrSak(ctx, pr)
-    if (erMajor(pr)) return synkMajors(ctx, await github.apnePrer(repo))
-    if (event.action === 'closed') return
+    if (event.action === 'closed') return prLukket(ctx, pr)
+    if (erMajor(pr) && erSikkerhet(pr)) return perPrSak(ctx, pr)
     if (erSikkerhet(pr)) return logg(`Sikkerhets-PR uten major: sak lages bare ved rød CI eller etter ${VENT_TIMER} timer (planlagt kjøring)`)
     return logg('Verken major eller security')
   }
@@ -304,7 +306,7 @@ export async function kjor({ hendelse, event, repo, teamKey, linear, github, naa
       logg(`#${pr.number}: ${vurdering.grunn}`)
       if (vurdering.sak) await sikkerhetssak(ctx, pr, vurdering.grunn)
     }
-    return synkMajors(ctx, apne)
+    return
   }
   logg(`Hendelsen ${hendelse} håndteres ikke`)
 }
@@ -413,6 +415,7 @@ async function main() {
   }
   try {
     await kjor({
+      modus: env.MODUS,
       hendelse: env.GITHUB_EVENT_NAME,
       event,
       repo: env.REPO,

@@ -68,15 +68,24 @@ jobs:
       pull-requests: read
       checks: read
       statuses: read
-    # Renovate setter flere labels rett etter at PR-en er åpnet, og hvert event starter en kjøring. Køen per PR gjør at
-    # den andre kjøringen finner vedlegget fra den første. Planlagte kjøringer køes per repo. På tvers av repoer
-    # beskytter den deterministiske saks-ID-en (se toppen). Prefikset cw- kolliderer aldri med kallerens gruppe (FRA-947).
+    strategy:
+      fail-fast: false
+      matrix:
+        modus: >-
+          ${{ fromJSON((github.event_name != 'pull_request' ||
+          (contains(github.event.pull_request.labels.*.name, 'major') &&
+          (github.event.action == 'closed' || contains(github.event.pull_request.labels.*.name, 'security'))))
+          && '["enkeltsaker","samlesak"]'
+          || (contains(github.event.pull_request.labels.*.name, 'major') && '["samlesak"]' || '["enkeltsaker"]')) }}
+    # Alle oppdateringer av samlesaken bruker repoets felles kø og leser åpne PR-er først der.
+    # Enkeltsaker beholder kø per PR, så en hendelse for en annen PR ikke erstatter en ventende lukking.
     concurrency:
-      group: cw-dependency-sak-${{ github.repository }}-${{ github.event.pull_request.number || github.event_name }}
+      group: cw-dependency-sak-${{ github.repository }}-${{ matrix.modus == 'samlesak' && 'samlesak' || github.event.pull_request.number || github.event_name }}
       cancel-in-progress: false
     env:
       REPO: ${{ github.repository }}
       TEAM_KEY: ${{ inputs.team-key || vars.LINEAR_TEAM_KEY }}
+      MODUS: ${{ matrix.modus }}
       DS: ${{ github.workspace }}/../dependency-sak-ci
     steps:
       - name: Sjekk nøkkel og team

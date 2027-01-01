@@ -83,10 +83,27 @@ function fakeGithub({ prer = {}, rod = new Set() } = {}) {
 }
 
 const stille = () => {}
-const kjorPr = (linear, p, action, { repo = p.html_url.split('/').slice(3, 5).join('/'), teamKey = 'FRA', apne = action === 'closed' ? [] : [p] } = {}) =>
-  kjor({ hendelse: 'pull_request', event: { action, pull_request: p }, repo, teamKey, linear, github: fakeGithub({ prer: { [repo]: apne } }), naa: NAA, logg: stille })
-const kjorPlan = (linear, repo, prer, { teamKey = 'FRA', rod } = {}) =>
-  kjor({ hendelse: 'schedule', event: {}, repo, teamKey, linear, github: fakeGithub({ prer: { [repo]: prer }, rod }), naa: NAA, logg: stille })
+async function kjorPr(linear, p, action, { repo = p.html_url.split('/').slice(3, 5).join('/'), teamKey = 'FRA', apne = action === 'closed' ? [] : [p] } = {}) {
+  const input = { hendelse: 'pull_request', event: { action, pull_request: p }, repo, teamKey, linear, github: fakeGithub({ prer: { [repo]: apne } }), naa: NAA, logg: stille }
+  await kjor({ ...input, modus: 'enkeltsaker' })
+  if (p.labels.some((label) => (label.name ?? label) === 'major')) await kjor({ ...input, modus: 'samlesak' })
+}
+async function kjorPlan(linear, repo, prer, { teamKey = 'FRA', rod } = {}) {
+  const input = { hendelse: 'schedule', event: {}, repo, teamKey, linear, github: fakeGithub({ prer: { [repo]: prer }, rod }), naa: NAA, logg: stille }
+  await kjor({ ...input, modus: 'enkeltsaker' })
+  await kjor({ ...input, modus: 'samlesak' })
+}
+
+test('en forsinket åpnehendelse bruker dagens PR-liste og lar den lukkede samlesaken stå', async () => {
+  const linear = fakeLinear()
+  const p = pr({ repo: 'o/a', labels: ['major'] })
+  await kjorPr(linear, p, 'opened')
+  await kjorPr(linear, { ...p, state: 'closed', merged: true }, 'closed')
+  await kjorPr(linear, p, 'opened', { apne: [] })
+  const [samlesak] = linear.alle()
+  assert.equal(samlesak.tilstandType, 'completed')
+  assert.ok(!samlesak.beskrivelse.includes(p.html_url))
+})
 
 test('planlagt kjøring samler åpne majors per repo og holder sikkerhets-PR-er utenfor', async () => {
   const linear = fakeLinear()
@@ -390,6 +407,12 @@ test('linearKlient: ukjent sak gir null, ID sendes til issueCreate, data går ba
 })
 
 // ---------- workflowet ----------
+
+test('workflowet kjører samlesynk i samme kø per repo for alle hendelser', () => {
+  const wf = readFileSync(new URL('../.github/workflows/dependency-sak.yml', import.meta.url), 'utf8')
+  assert.match(wf, /group: cw-dependency-sak-\$\{\{ github\.repository \}\}-\$\{\{ matrix\.modus == 'samlesak' && 'samlesak' \|\| github\.event\.pull_request\.number \|\| github\.event_name \}\}\n\s+cancel-in-progress: false/)
+  assert.match(wf, /MODUS: \$\{\{ matrix\.modus \}\}/)
+})
 
 test('workflowet: ubetrodd PR-data aldri i ${{ }} i run:, minste rettigheter, egne engangs-VM-er bak fork- og eiervakt', () => {
   const wf = readFileSync(new URL('../.github/workflows/dependency-sak.yml', import.meta.url), 'utf8')
