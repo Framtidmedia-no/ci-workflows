@@ -101,6 +101,15 @@ EIER=Gange-Rolv-AS GREN_T=renovate/x forvent "Gange-Rolv: renovate-branch bruker
 EIER=gange-rolv-as FORFATTER=Bot SENDER=Bot AKTOR_T='renovate[bot]' forvent "Gange-Rolv: bot-konto bruker egne runnere" "$EGEN" pull_request 7 "$R" ""
 EIER=Gange-Rolv-AS forvent "Gange-Rolv: fork går til GitHub" "$HOSTET" pull_request 7 annen/fork ""
 EIER=Gange-Rolv-AS forvent "Gange-Rolv: ukjent hendelse går til GitHub" "$HOSTET" issue_comment "" "" ""
+# FRA-3357: Framtid-Tech-Helge og Framtid-Tech-Frank ligger i samme enterprise og bruker de samme engangs-VM-ene.
+for org in Framtid-Tech-Helge Framtid-Tech-Frank; do
+  EIER=$org GREN_T=renovate/x forvent "$org: renovate-branch bruker egne runnere" "$EGEN" pull_request 7 "$R" ""
+  EIER=$org GREN_T=sentry/fix-1 forvent "$org: sentry-branch bruker egne runnere" "$EGEN" pull_request 7 "$R" ""
+  EIER=$org FORFATTER=Bot SENDER=Bot AKTOR_T='renovate[bot]' forvent "$org: bot-konto bruker egne runnere" "$EGEN" pull_request 7 "$R" ""
+  EIER=$org FORFATTER=Bot forvent "$org: bot fra fork går til GitHub" "$HOSTET" pull_request 7 annen/fork ""
+  EIER=$org forvent "$org: ukjent hendelse går til GitHub" "$HOSTET" issue_comment "" "" ""
+  EIER=$org NODOV=true GREN_T=renovate/x forvent "$org: nødventilen gjelder" "$HOSTET" pull_request 7 "$R" ""
+done
 
 # Selve valg-jobben skal ikke starte på egen runner for disse, og et krasjet valg skal aldri gi egen runner.
 linje="$(grep -E '^    runs-on:' "$WFD/velg-runner.yml")"
@@ -183,7 +192,7 @@ echo "  ok: lint-gate bruker oppdatert velg-runner"; ok=$((ok+1))
 
 # FRA-2460: alle jobber i gjenbrukbare workflows går bak vaktgruppen og vars.CI_RUNS_ON, unntatt sikkerhetsporter og
 # tester av GitHub-oppførsel. Disse står på GitHub og må ha en kommentar som sier hvorfor.
-CANON="(vars.CI_NODOVERLOP == 'true' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || !contains(fromJSON('[\"pull_request\",\"push\",\"workflow_dispatch\",\"schedule\",\"merge_group\"]'), github.event_name) || (github.repository_owner != 'Framtidmedia-no' && github.repository_owner != 'Gange-Rolv-AS' && (startsWith(github.head_ref || github.ref_name, 'sentry/') || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/')))) && 'ubuntu-latest' ||"
+CANON="(vars.CI_NODOVERLOP == 'true' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || !contains(fromJSON('[\"pull_request\",\"push\",\"workflow_dispatch\",\"schedule\",\"merge_group\"]'), github.event_name) || (github.repository_owner != 'Framtidmedia-no' && github.repository_owner != 'Gange-Rolv-AS' && github.repository_owner != 'Framtid-Tech-Helge' && github.repository_owner != 'Framtid-Tech-Frank' && (startsWith(github.head_ref || github.ref_name, 'sentry/') || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/')))) && 'ubuntu-latest' ||"
 CANON="${CANON//\\\"/\"}"
 FRITT="fromJSON(vars.CI_RUNS_ON || '\"ubuntu-latest\"')"
 # Antall jobber som bevisst blir på GitHub, per fil. Filer som ikke står her skal ha 0.
@@ -213,7 +222,7 @@ for f in "$WFD"/*.yml; do
 done
 echo "  ok: faste GitHub-jobber er kommentert og telt, resten følger vaktgruppen"
 hemmelig() { # $1 = hendelsesliste
-  printf '%s' "runs-on: \${{ (vars.CI_NODOVERLOP == 'true' || github.repository_owner != 'Framtidmedia-no' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || !contains(fromJSON('$1'), github.event_name)) && 'ubuntu-latest' || $FRITT }}"
+  printf '%s' "runs-on: \${{ (vars.CI_NODOVERLOP == 'true' || (github.repository_owner != 'Framtidmedia-no' && github.repository_owner != 'Framtid-Tech-Helge' && github.repository_owner != 'Framtid-Tech-Frank') || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || !contains(fromJSON('$1'), github.event_name)) && 'ubuntu-latest' || $FRITT }}"
 }
 VANLIGE='["pull_request","push","workflow_dispatch","schedule","merge_group"]'
 # sentry-agent startes av repository_dispatch (krever skrivetilgang til repoet).

@@ -3,7 +3,7 @@
 # CI_RUNS_ON (JSON, repo-variabel) er runneren som brukes, f.eks. ["self-hosted","framtid-ci"]. Er de
 # egne runnerne opptatt, står jobbene i kø. Uten CI_RUNS_ON kjører alt på ubuntu-latest.
 # Alltid GitHub sine engangsrunnere (FRA-2060): PR fra fork og alle hendelser utenom pull_request, push,
-# workflow_dispatch, schedule og merge_group. Utenfor Framtidmedia-no og Gange-Rolv-AS også bot-kontoer ([bot]-aktør, bot som
+# workflow_dispatch, schedule og merge_group. Utenfor våre fire organisasjoner (Framtidmedia-no, Framtid-Tech-Helge, Framtid-Tech-Frank og Gange-Rolv-AS) også bot-kontoer ([bot]-aktør, bot som
 # PR-forfatter eller sender) og renovate/*-, dependabot/*- og sentry/*-brancher: der kan runnerne være persistente.
 # I de to organisasjonene går de til egne runnere, som er engangs-VM-er med én jobb hver (FRA-2464, FRA-3259, FRA-3355).
 #
@@ -62,8 +62,8 @@ jobs:
     # Bare repoer som har slått på overløp (CI_TILLAT_OVERLOP=true og ikke CI_ALDRI_OVERLOP=true) må velge fra
     # en hostet runner: er alle egne opptatt, ville valget ellers stått i den samme køen det skal hjelpe oss ut av.
     # Jobben henter aldri PR-kode. Fork og ukjente hendelser (FRA-2060) blir på GitHub sine engangsrunnere. Utenfor
-    # Framtidmedia-no og Gange-Rolv-AS gjelder det også sentry/*, bot-kontoer og avhengighetsbrancher (FRA-3259).
-    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name) || (github.repository_owner != 'Framtidmedia-no' && github.repository_owner != 'Gange-Rolv-AS' && (startsWith(github.head_ref || github.ref_name, 'sentry/') || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/')))) && 'ubuntu-latest' || (contains(vars.CI_RUNS_ON, 'self-hosted') && (vars.CI_TILLAT_OVERLOP != 'true' || vars.CI_ALDRI_OVERLOP == 'true')) && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}
+    # våre fire organisasjoner (Framtidmedia-no, Framtid-Tech-Helge, Framtid-Tech-Frank og Gange-Rolv-AS) gjelder det også sentry/*, bot-kontoer og avhengighetsbrancher (FRA-3259).
+    runs-on: ${{ (vars.CI_NODOVERLOP == 'true' || (github.event.pull_request.number && github.event.pull_request.head.repo.full_name != github.repository) || !contains(fromJSON('["pull_request","push","workflow_dispatch","schedule","merge_group"]'), github.event_name) || (github.repository_owner != 'Framtidmedia-no' && github.repository_owner != 'Gange-Rolv-AS' && github.repository_owner != 'Framtid-Tech-Helge' && github.repository_owner != 'Framtid-Tech-Frank' && (startsWith(github.head_ref || github.ref_name, 'sentry/') || github.event.pull_request.user.type == 'Bot' || github.event.sender.type == 'Bot' || endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || startsWith(github.head_ref || github.ref_name, 'renovate/') || startsWith(github.head_ref || github.ref_name, 'dependabot/')))) && 'ubuntu-latest' || (contains(vars.CI_RUNS_ON, 'self-hosted') && (vars.CI_TILLAT_OVERLOP != 'true' || vars.CI_ALDRI_OVERLOP == 'true')) && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}
     timeout-minutes: 3
     outputs:
       # Fork får GitHub sin runner også hvis steget under skulle feile og kalleren har satt egne etiketter.
@@ -109,11 +109,13 @@ jobs:
           # workflow_dispatch på ubeskyttede refs av mennesker er vanlig utviklingsarbeid og går til egne runnere. Listen over hendelser er en tillatelsesliste: alt ukjent går til GitHub.
           hostet_grunn=""
           [ "$er_fork" = "true" ] && hostet_grunn="PR fra fork"
-          # FRA-3259: egne runnere i Framtidmedia-no og Gange-Rolv-AS er engangs-VM-er (én per jobb), så bot-, avhengighets- og sentry-kjøringer
+          # FRA-3259: egne runnere i de fire organisasjonene under er engangs-VM-er (én per jobb), så bot-, avhengighets- og sentry-kjøringer
           # går dit. Andre eiere kan ha persistente runnere, og der holdes de unna som før.
-          # FRA-3355: Gange-Rolv-AS bruker de samme engangs-VM-ene.
+          # FRA-3355 og FRA-3357: Gange-Rolv-AS, Framtid-Tech-Helge og Framtid-Tech-Frank bruker de samme engangs-VM-ene.
           eier_lc="$(printf '%s' "${GITHUB_REPOSITORY_OWNER:-}" | tr '[:upper:]' '[:lower:]')"
-          if [ "$eier_lc" != "framtidmedia-no" ] && [ "$eier_lc" != "gange-rolv-as" ]; then
+          egne_vmer=false
+          case "$eier_lc" in framtidmedia-no|framtid-tech-helge|framtid-tech-frank|gange-rolv-as) egne_vmer=true ;; esac
+          if [ "$egne_vmer" != "true" ]; then
             if [ "${PR_FORFATTER_TYPE:-}" = "Bot" ] || [ "${SENDER_TYPE:-}" = "Bot" ] || [[ "${AKTOR:-}" == *"[bot]" ]] || [[ "${UTLOSER:-}" == *"[bot]" ]]; then
               hostet_grunn="bot-konto"
             fi
