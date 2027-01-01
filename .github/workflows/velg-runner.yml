@@ -5,10 +5,11 @@
 # Alltid GitHub sine engangsrunnere (FRA-2060): PR fra fork og alle hendelser utenom pull_request, push,
 # workflow_dispatch, schedule og merge_group. Utenfor våre fire organisasjoner (Framtidmedia-no, Framtid-Tech-Helge, Framtid-Tech-Frank og Gange-Rolv-AS) også bot-kontoer ([bot]-aktør, bot som
 # PR-forfatter eller sender) og renovate/*-, dependabot/*- og sentry/*-brancher: der kan runnerne være persistente.
-# I de to organisasjonene går de til egne runnere, som er engangs-VM-er med én jobb hver (FRA-2464, FRA-3259, FRA-3355).
+# I de fire organisasjonene går de til egne runnere, som er engangs-VM-er med én jobb hver (FRA-2464, FRA-3259, FRA-3355).
 #
 # Nødventil: er framtid-ci-2/-3 nede, kjør `gh variable set CI_NODOVERLOP --org Framtidmedia-no --body true`. Da går ALT
 # (også selve valg-jobben) til ubuntu-latest. Fjern den når runnerne er oppe igjen: `gh variable delete CI_NODOVERLOP --org Framtidmedia-no`.
+# Org-variabler deles ikke. Kjør det samme med --org Framtid-Tech-Helge, Framtid-Tech-Frank og Gange-Rolv-AS, ellers blir jobbene der stående i kø.
 # Kjent: merge_group fra en fork-PR havner på egne runnere. Den kan bare oppstå etter menneskelig godkjenning i merge-køen.
 #
 # Overløp til GitHub er opt-in: sett repo-variabelen CI_TILLAT_OVERLOP=true, så brukes signalene under.

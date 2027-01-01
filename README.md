@@ -523,8 +523,8 @@ Verifiser sparingen: `gh run view <id> --json jobs --jq '.jobs[] | [.name,.concl
 tunge jobbene, og Summary skal vise grunnen fra `tree-gronn`. En PR med endret kode skal vise `success`.
 
 `velg-runner.yml` (FRA-2460: alt på egne runnere, kø i stedet for overløp) sender fork og ukjente hendelser til GitHub sine runnere. Utenfor Framtidmedia-no, Framtid-Tech-Helge, Framtid-Tech-Frank og Gange-Rolv-AS går også
-bot-kontoer (Renovate, Dependabot) og `renovate/`-, `dependabot/`- og `sentry/`-brancher dit, fordi runnerne der kan være persistente. I de to organisasjonene er hver egen runner en
-engangs-VM (FRA-2464, FRA-3355), så de går til egne runnere (FRA-3259). I Framtidmedia-no gjelder det også hemmelighetsjobbene i `sentry-agent.yml`, `sentry-lukk.yml`, `claude-review.yml` og `dependency-sak.yml`.
+bot-kontoer (Renovate, Dependabot) og `renovate/`-, `dependabot/`- og `sentry/`-brancher dit, fordi runnerne der kan være persistente. I de fire organisasjonene er hver egen runner en
+engangs-VM (FRA-2464, FRA-3355), så de går til egne runnere (FRA-3259). I Framtidmedia-no, Framtid-Tech-Helge og Framtid-Tech-Frank gjelder det også hemmelighetsjobbene i `sentry-agent.yml`, `sentry-lukk.yml`, `claude-review.yml` og `dependency-sak.yml`.
 Unntaket er `triage` og `fiks` i `sentry-agent.yml`: de bruker `harden-runner`, som ikke gjør noe på egne runnere i gratisversjonen, så de er hostet. Push og `workflow_dispatch` av mennesker går til egne runnere, også på ubeskyttede refs. Overløp til GitHub er opt-in med repo-variabelen
 `CI_TILLAT_OVERLOP=true` (`CI_ALDRI_OVERLOP=true` overstyrer den). Uten opt-in kjører selve valget på egne runnere og koster ingen hostet minuttjobb, og et oppslag som feiler gir egne runnere.
 Repoer med opt-in beholder én hostet valg-jobb, ellers ville valget stått i den samme køen. Når `hopp-over` er på, startes den ikke i det hele tatt.

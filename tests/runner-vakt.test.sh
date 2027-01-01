@@ -186,8 +186,8 @@ echo "  ok: sikkerhet.yml tåler tom runs-on"; ok=$((ok+1))
 # FRA-2460: lint-gate må kalle en velg-runner som ikke sender overløp/flere hendelser til GitHub (gammel pin gjorde det).
 pin="$(grep -E '^[[:space:]]+uses: Framtidmedia-no/ci-workflows/\.github/workflows/velg-runner\.yml@' "$WFD/lint-gate.yml")"
 case "$pin" in *9744cd6997c4ca73464aa3cc5bd27a730d212540*) echo "FEILET: lint-gate peker fortsatt på gammel velg-runner (9744cd6)" >&2; exit 1 ;; esac
-grep -Eq '@[0-9a-f]{40} # main 2027-01-01 \(FRA-3355\)$' <<< "$pin" \
-  || { echo "FEILET: lint-gate sin velg-runner-pin er ikke en full SHA med kommentaren «# main 2027-01-01 (FRA-3355)»" >&2; exit 1; }
+grep -Eq '@[0-9a-f]{40} # main 2027-01-01 \(FRA-3357\)$' <<< "$pin" \
+  || { echo "FEILET: lint-gate sin velg-runner-pin er ikke en full SHA med kommentaren «# main 2027-01-01 (FRA-3357)»" >&2; exit 1; }
 echo "  ok: lint-gate bruker oppdatert velg-runner"; ok=$((ok+1))
 
 # FRA-2460: alle jobber i gjenbrukbare workflows går bak vaktgruppen og vars.CI_RUNS_ON, unntatt sikkerhetsporter og
