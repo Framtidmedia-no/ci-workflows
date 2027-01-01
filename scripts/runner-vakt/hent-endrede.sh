@@ -26,7 +26,7 @@ while IFS=$'\t' read -r f status patch64; do
   if [ "$status" = "added" ] || [ -z "${patch64:-}" ]; then
     printf '%s\n' "$f" >> "$UT/.liste"
   else
-    linjer="$(printf '%s' "$patch64" | base64 -d | node "$HER/patch-linjer.mjs" "$UT/$f")"
+    linjer="$(printf '%s' "$patch64" | base64 -d | node "$HER/patch-linjer.mjs")"
     printf '%s:%s\n' "$f" "$linjer" >> "$UT/.liste"
   fi
   antall=$((antall + 1))
