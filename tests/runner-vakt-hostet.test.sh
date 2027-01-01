@@ -202,6 +202,18 @@ scen 16 "blokkform: annen linje endret, runs-on-listen urørt: grønn" 0 blokk.y
 scen 17 "kun slettede linjer (ingen + i patchen): grønn" 0 sik.yml modified \
   $'@@ -4,4 +4,3 @@\n   bygg:\n-    # gammel kommentar\n     runs-on: ubuntu-latest\n     steps:'
 
+printf '%s\n' 'jobs:
+  a:
+    uses: Framtidmedia-no/ci-workflows/.github/workflows/sikkerhet.yml@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb # main
+    permissions:
+      contents: read' > "$TMP/fx/contents/$HDR/pinn.yml"
+scen 18 "Renovate oppdaterer bare pinnen på et eksisterende kall uten runs-on: grønn" 0 pinn.yml modified \
+  $'@@ -2,4 +2,4 @@\n   a:\n-    uses: Framtidmedia-no/ci-workflows/.github/workflows/sikkerhet.yml@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # gammel pinn\n+    uses: Framtidmedia-no/ci-workflows/.github/workflows/sikkerhet.yml@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb # main\n     permissions:\n       contents: read'
+scen 19 "bytte til en annen gjenbrukbar workflow uten runs-on: rød" 1 pinn.yml modified \
+  $'@@ -2,4 +2,4 @@\n   a:\n-    uses: Framtidmedia-no/ci-workflows/.github/workflows/ssrf-drift.yml@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n+    uses: Framtidmedia-no/ci-workflows/.github/workflows/sikkerhet.yml@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb # main\n     permissions:\n       contents: read'
+scen 20 "runner-unntaket fjernes samtidig med pinnen: rød" 1 pinn.yml modified \
+  $'@@ -2,4 +2,4 @@\n   a:\n-    uses: Framtidmedia-no/ci-workflows/.github/workflows/sikkerhet.yml@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # hostet: begrunnelse\n+    uses: Framtidmedia-no/ci-workflows/.github/workflows/sikkerhet.yml@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb # main\n     permissions:\n       contents: read'
+
 # --- FRA-3259: hostet runner som kommer inn via gjenbrukte arbeidsflyter ---
 C=Framtidmedia-no/ci-workflows/.github/workflows
 
