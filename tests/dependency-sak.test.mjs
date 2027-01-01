@@ -424,7 +424,7 @@ test('workflowet: ubetrodd PR-data aldri i ${{ }} i run:, minste rettigheter, eg
   }
   assert.match(wf, /^permissions:\n  contents: read\n/m)
   assert.doesNotMatch(wf, /:\s*write\b/, 'ingen skrive-rettigheter til GitHub')
-  assert.match(wf, /runs-on: \$\{\{ \(vars\.CI_NODOVERLOP == 'true' \|\| github\.repository_owner != 'Framtidmedia-no' \|\| \(github\.event\.pull_request\.number/)
+  assert.match(wf, /runs-on: \$\{\{ \(vars\.CI_NODOVERLOP == 'true' \|\| \(github\.repository_owner != 'Framtidmedia-no' && github\.repository_owner != 'Framtid-Tech-Helge' && github\.repository_owner != 'Framtid-Tech-Frank'\) \|\| \(github\.event\.pull_request\.number/)
   assert.match(wf, /types: \[opened, reopened, labeled, closed\]/)
   assert.match(wf, /schedule:/)
   assert.match(wf, /workflow_call:/)
