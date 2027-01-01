@@ -649,15 +649,16 @@ Test: legg `dev` midlertidig inn i `enabledConfigs`, sett en ufarlig nøkkel i `
 
 ## dependency-sak.yml — Linear-saker for Renovate-PR-er (FRA-2767)
 
-Bare det som står fast havner i Linear, med én sak per sårbarhet. Logikken ligger i `scripts/dependency-sak/sak.mjs`
+Åpne major-oppdateringer samles per repo. Sikkerhetsfikser får egne saker i Triage. Logikken ligger i `scripts/dependency-sak/sak.mjs`
 og testes i `tests/dependency-sak.test.mjs` (selvtest-jobben for sentry-agent-scriptene).
 
 | PR fra Renovate | Når kommer saken | Når lukkes den |
 |---|---|---|
-| `major` (også sikkerhets-major) | Når PR-en åpnes, én sak per PR (uendret) | Når PR-en merges |
+| `major` uten `security` | Én samlesak per repo i Backlog. Åpne Renovate-PR-er oppdateres ved PR-hendelser og på den daglige kjøringen | Når listen er tom. Samme sak gjenåpnes ved neste major |
+| `major` med `security` | Én sak per PR i Triage når PR-en åpnes eller får label | Når PR-en merges |
 | `security` uten `major` | Daglig kjøring: PR-en er fortsatt åpen etter 48 timer, eller CI på PR-en er rød | Når alle PR-ene i saken er merget (minst én merget, resten merget eller lukket) |
 
-- **Én sak per sårbarhet og Linear-team.** Nøkkelen er første GHSA i PR-teksten, ellers første CVE. Uten noen ID blir det én
+- **Én sak per sårbarhet og Linear-team for patch og minor.** Nøkkelen er første GHSA i PR-teksten, ellers første CVE. Uten noen ID blir det én
   sak per PR. Tittel: `Sikkerhet: <pakke> <fra> → <til> (<GHSA>) i N repoer`, og hver PR ligger som vedlegg. Tittel og
   beskrivelse regnes ut fra vedleggene ved hver kjøring, så notater skrives som kommentarer.
 - **Ingen doble saker på tvers av repoer.** GitHub-concurrency gjelder bare innen ett repo. Saken får derfor en

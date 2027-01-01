@@ -1,6 +1,8 @@
 # Linear-saker for Renovate-PR-er (FRA-2767). Logikken ligger i scripts/dependency-sak/sak.mjs.
 #
-#   major (også sikkerhets-major): én sak per PR når PR-en åpnes (uendret). Lukkes når PR-en merges.
+#   major uten security: én samlesak i Backlog per repo. Den oppdateres fra åpne Renovate-PR-er
+#     ved PR-hendelser og på den daglige kjøringen, og lukkes når listen er tom.
+#   sikkerhets-major: én sak per PR i Triage. Lukkes når PR-en merges.
 #   security uten major: ingen sak når PR-en åpnes. Den daglige kjøringen lager sak bare når PR-en fortsatt er åpen
 #     etter 48 timer, eller når CI på PR-en er rød. En grønn patch/minor som Renovate automerger, gir ingen sak.
 #   Én sak per sårbarhet (GHSA, ellers CVE) per Linear-team, med PR-ene som vedlegg:
