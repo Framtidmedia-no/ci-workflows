@@ -55,7 +55,7 @@ jobs:
   runner:
     name: Velg runner
     if: ${{ inputs.runs-on == '' }}
-    uses: Framtidmedia-no/ci-workflows/.github/workflows/velg-runner.yml@84c45acb691202cf9fb6f419f0d46e8165dab2ae # main 2026-12-13 (FRA-2580)
+    uses: Framtidmedia-no/ci-workflows/.github/workflows/velg-runner.yml@801196333c0f63aca677ddba3531e35f689c7368 # main 2027-01-01 (FRA-3355)
 
   vakt:
     name: Runner-vakt (ingen bar hostet runs-on i endrede workflow-filer)
