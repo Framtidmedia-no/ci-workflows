@@ -1,19 +1,20 @@
 // Linear-saker for Renovate-PR-er (FRA-2767). Kalles fra .github/workflows/dependency-sak.yml.
 //
 // Regler:
-//   - major (også sikkerhets-major): én sak per PR når PR-en åpnes eller får label (uendret fra før).
+//   - Major uten sikkerhetslabel: én samlesak i Backlog per repo, oppdatert fra åpne Renovate-PR-er.
+//   - Sikkerhets-major: én sak per PR i Triage når PR-en åpnes eller får label.
 //   - security uten major: ingen sak når PR-en åpnes. Den planlagte kjøringen lager sak når PR-en fortsatt er
 //     åpen etter VENT_TIMER timer, eller når CI på PR-en er rød. Grønne fikser som merges innen da gir ingen sak.
 //   - Én sak per sårbarhet (GHSA, ellers CVE) per Linear-team. Saken får en deterministisk ID avledet av team og
 //     sårbarhets-ID (IssueCreateInput.id), så samtidige kjøringer i flere repoer treffer samme sak: samme ID kan ikke
 //     bli to saker, og den som taper kappløpet om å opprette den, leser den og legger seg til som vedlegg. Vedleggene er sannheten; tittel og beskrivelse regnes ut fra dem.
 //   - Når en PR merges, oppdateres vedlegget, og saken lukkes når alle PR-ene er merget eller lukket (minst én merget).
-//     Per-PR-saker (major) lukkes når PR-en merges.
+//     Per-PR-saker lukkes når PR-en merges. Samlesaken lukkes når ingen vanlige major-PR-er er åpne.
 //
 // Ubetrodd data (PR-tittel, PR-tekst, labels) leses fra hendelsesfila og GitHub-API-et her, aldri via ${{ }} i run:.
 //
 // CLI (i workflowet): node scripts/dependency-sak/sak.mjs
-//   env: LINEAR_API_KEY, GH_TOKEN, REPO, TEAM_KEY, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH
+//   env: LINEAR_API_KEY, GH_TOKEN, REPO, TEAM_KEY, MODUS, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH
 import { createHash } from 'node:crypto'
 import { readFileSync, appendFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -154,7 +155,7 @@ async function synk(linear, team, id, { kanGjenapne = false } = {}) {
     const status = vurderLukking(sak.vedlegg)
     const ferdig = FERDIG.has(sak.tilstandType)
     if (status === 'lukk' && !ferdig && team.ferdigState) endring.stateId = team.ferdigState
-    if (status === 'apen' && ferdig && kanGjenapne && team.apenState) endring.stateId = team.apenState
+    if (status === 'apen' && ferdig && kanGjenapne && team.triageState) endring.stateId = team.triageState
     if (Object.keys(endring).length === 0) return sak
     await linear.oppdaterSak(id, endring)
     kanGjenapne = false
@@ -162,18 +163,50 @@ async function synk(linear, team, id, { kanGjenapne = false } = {}) {
   return sak
 }
 
-/** Per-PR-sak som før FRA-2767 (major, og sikkerhets-PR uten GHSA/CVE). Hopper over hvis PR-en allerede er vedlegg. */
+/** Samlesaken følger de åpne PR-ene. Samme ID brukes igjen når neste major dukker opp. */
+async function synkMajors({ linear, repo, team, logg }, prer) {
+  const id = sakId(team.key, `major/${repo.toLowerCase()}`)
+  const majors = prer
+    .filter((pr) => erRenovate(pr) && erMajor(pr) && !erSikkerhet(pr) && PR_URL_RE.test(pr.html_url))
+    .sort((a, b) => a.number - b.number)
+  const title = `Major-oppdateringer: ${repo}`
+  const description = [
+    'Åpne major-oppdateringer fra Renovate. Listen oppdateres automatisk. Bruk kommentarer til arbeidsnotater.',
+    '',
+    ...majors.map((pr) => `- [#${pr.number}](${pr.html_url}) ${rens(pr.title, 200)}`),
+    ...(majors.length === 0 ? ['Ingen åpne major-oppdateringer.'] : []),
+  ].join('\n')
+  let sak = await linear.sak(id)
+  if (!sak) {
+    if (majors.length === 0) return
+    if (!team.backlogState) throw new Error(`Fant ingen Backlog-status for ${team.key}`)
+    try {
+      const ny = await linear.lagSak({ id, teamId: team.id, title, description, priority: 3, stateId: team.backlogState })
+      return logg(`Opprettet samlesak ${ny.identifier} for ${repo}`)
+    } catch (e) {
+      sak = await linear.sak(id)
+      if (!sak) throw e
+    }
+  }
+  const endring = {}
+  if (sak.tittel !== title) endring.title = title
+  if (sak.beskrivelse !== description) endring.description = description
+  if (majors.length === 0 && !FERDIG.has(sak.tilstandType) && team.ferdigState) endring.stateId = team.ferdigState
+  if (majors.length > 0 && FERDIG.has(sak.tilstandType) && team.backlogState) endring.stateId = team.backlogState
+  if (Object.keys(endring).length > 0) await linear.oppdaterSak(id, endring)
+}
+
+/** Sikkerhets-major eller sikkerhets-PR uten GHSA/CVE. Hopper over hvis PR-en allerede er vedlegg. */
 async function perPrSak(ctx, pr) {
   const { linear, repo, team, logg } = ctx
   const finnes = await linear.sakerForUrl(pr.html_url)
   if (finnes.length > 0) return logg(`Sak finnes allerede for ${pr.html_url}: ${finnes.map((s) => s.identifier).join(', ')}`)
-  const sikkerhet = erSikkerhet(pr)
-  const kind = sikkerhet ? 'Sikkerhetsfiks' : 'Major-oppdatering'
   const ny = await linear.lagSak({
     teamId: team.id,
-    title: `${kind}: ${rens(pr.title, 200)} (${repo})`,
-    description: `${kind} i ${repo}.\n\nPR: ${pr.html_url}\n\nRenovate-PR-en lukkes eller merges av Renovate/GitHub. Saken lages automatisk av workflowet «Dependency-sak i Linear», og lukkes når PR-en merges.`,
-    priority: sikkerhet ? 2 : 3,
+    title: `Sikkerhetsfiks: ${rens(pr.title, 200)} (${repo})`,
+    description: `Sikkerhetsfiks i ${repo}.\n\nPR: ${pr.html_url}\n\nRenovate-PR-en lukkes eller merges av Renovate/GitHub. Saken lages automatisk av workflowet «Dependency-sak i Linear», og lukkes når PR-en merges.`,
+    priority: 2,
+    stateId: team.triageState ?? undefined,
   })
   await linear.vedlegg(ny.id, { url: pr.html_url, title: `PR #${pr.number}`, metadata: { dependencySak: 'pr', repo } })
   logg(`Opprettet sak ${ny.identifier ?? ny.id} for ${pr.html_url}`)
@@ -198,7 +231,7 @@ export async function sikkerhetssak(ctx, pr, grunn) {
   if (!sak) {
     const { tittel, beskrivelse } = beregnSak([{ url: pr.html_url, metadata, createdAt: '' }])
     try {
-      await linear.lagSak({ id, teamId: team.id, title: tittel, description: beskrivelse, priority: 2 })
+      await linear.lagSak({ id, teamId: team.id, title: tittel, description: beskrivelse, priority: 2, stateId: team.triageState ?? undefined })
       logg(`Opprettet sårbarhetssak for ${nkl} i ${team.key}`)
     } catch (e) {
       // Tapte kappløpet mot en samtidig kjøring i et annet repo: saken finnes nå.
@@ -235,7 +268,7 @@ async function prLukket(ctx, pr) {
       const ny = await synk(linear, team, s.id)
       await linear.kommenter(s.id, `${repo}: ${pr.html_url} er ${merget ? 'merget' : 'lukket uten merge'}.`)
       logg(`${s.identifier}: ${tilstand}, status ${vurderLukking(ny.vedlegg)}`)
-    } else {
+    } else if (s.metadata?.dependencySak === 'pr') {
       await linear.kommenter(s.id, `PR-en ${pr.html_url} er ${merget ? 'merget. Saken lukkes automatisk' : 'lukket uten merge'}.`)
       if (merget && !FERDIG.has(s.tilstandType) && team.ferdigState) await linear.oppdaterSak(s.id, { stateId: team.ferdigState })
       logg(`${s.identifier}: ${merget ? 'lukket' : 'kommentert'}`)
@@ -244,24 +277,29 @@ async function prLukket(ctx, pr) {
 }
 
 /** Hovedlogikk, uavhengig av Linear- og GitHub-klientene (de injiseres i testene). */
-export async function kjor({ hendelse, event, repo, teamKey, linear, github, naa = Date.now(), logg = console.log }) {
+export async function kjor({ modus, hendelse, event, repo, teamKey, linear, github, naa = Date.now(), logg = console.log }) {
+  if (modus !== 'samlesak' && modus !== 'enkeltsaker') throw new Error('Ugyldig MODUS')
   if (!REPO_RE.test(repo ?? '')) throw new Error('Ugyldig REPO')
   if (!/^[A-Za-z0-9]{1,10}$/.test(teamKey ?? '')) throw new Error('Ugyldig team-nøkkel')
   const team = await linear.team(teamKey)
   if (!team) throw new Error(`Fant ikke Linear-team ${teamKey}`)
   const ctx = { linear, github, repo, team, logg }
 
+  // Bare jobber med repoets felles lås får lese og synke listen. PR-hendelsen kan være eldre enn listen.
+  if (modus === 'samlesak') return synkMajors(ctx, await github.apnePrer(repo))
+
   if (hendelse === 'pull_request') {
     const pr = event?.pull_request
     if (!erRenovate(pr)) return logg('Ikke en Renovate-PR')
     if (event.action === 'closed') return prLukket(ctx, pr)
-    if (erMajor(pr)) return perPrSak(ctx, pr)
+    if (erMajor(pr) && erSikkerhet(pr)) return perPrSak(ctx, pr)
     if (erSikkerhet(pr)) return logg(`Sikkerhets-PR uten major: sak lages bare ved rød CI eller etter ${VENT_TIMER} timer (planlagt kjøring)`)
     return logg('Verken major eller security')
   }
 
   if (hendelse === 'schedule' || hendelse === 'workflow_dispatch') {
-    const prer = (await github.apnePrer(repo)).filter((p) => erRenovate(p) && erSikkerhet(p) && !erMajor(p))
+    const apne = await github.apnePrer(repo)
+    const prer = apne.filter((p) => erRenovate(p) && erSikkerhet(p) && !erMajor(p))
     logg(`${prer.length} åpne sikkerhets-PR-er uten major i ${repo}`)
     for (const pr of prer) {
       const vurdering = trengerSak(pr, { naa, ciRod: await github.ciRod(repo, pr.head?.sha) })
@@ -299,7 +337,8 @@ export function linearKlient(nokkelVerdi, hent = fetch) {
         id: t.id,
         key: t.key,
         ferdigState: tilstander.find((s) => s.type === 'completed')?.id ?? null,
-        apenState: (tilstander.find((s) => s.type === 'backlog') ?? tilstander.find((s) => s.type === 'unstarted'))?.id ?? null,
+        backlogState: tilstander.find((s) => s.type === 'backlog')?.id ?? null,
+        triageState: tilstander.find((s) => s.type === 'triage')?.id ?? null,
       }
     },
     async sak(id) {
@@ -348,7 +387,14 @@ export function githubKlient(token, hent = fetch) {
     return svar.json()
   }
   return {
-    apnePrer: (repo) => api(`repos/${repo}/pulls?state=open&per_page=100`),
+    async apnePrer(repo) {
+      const prer = []
+      for (let side = 1; ; side++) {
+        const svar = await api(`repos/${repo}/pulls?state=open&per_page=100&page=${side}`)
+        prer.push(...svar)
+        if (svar.length < 100) return prer
+      }
+    },
     async ciRod(repo, sha) {
       if (!/^[0-9a-f]{40}$/.test(sha ?? '')) return false
       const [kjoringer, status] = await Promise.all([api(`repos/${repo}/commits/${sha}/check-runs?per_page=100`), api(`repos/${repo}/commits/${sha}/status`)])
@@ -369,6 +415,7 @@ async function main() {
   }
   try {
     await kjor({
+      modus: env.MODUS,
       hendelse: env.GITHUB_EVENT_NAME,
       event,
       repo: env.REPO,

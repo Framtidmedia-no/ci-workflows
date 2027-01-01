@@ -44,14 +44,14 @@ function fakeLinear(teams = ['FRA', 'GR', 'MOBILE']) {
   return {
     saker,
     alle: () => [...saker.values()],
-    async team(key) { await tikk(); return teams.includes(key) ? { id: `team-${key}`, key, ferdigState: 'tilstand-ferdig', apenState: 'tilstand-backlog' } : null },
+    async team(key) { await tikk(); return teams.includes(key) ? { id: `team-${key}`, key, ferdigState: 'completed', backlogState: 'backlog', triageState: 'triage' } : null },
     async sak(id) { await tikk(); const s = saker.get(id); return s ? ut(s) : null },
     async lagSak(input) {
       await tikk()
       const id = input.id ?? `auto-${++teller}`
       if (saker.has(id)) throw new Error('Entity with this id already exists')
       const identifier = `${input.teamId.slice(5)}-${++teller}`
-      saker.set(id, { id, identifier, teamId: input.teamId, tittel: input.title, beskrivelse: input.description, prioritet: input.priority, tilstandType: 'backlog', vedlegg: new Map(), kommentarer: [] })
+      saker.set(id, { id, identifier, teamId: input.teamId, tittel: input.title, beskrivelse: input.description, prioritet: input.priority, tilstandType: input.stateId ?? 'backlog', vedlegg: new Map(), kommentarer: [] })
       return { id, identifier }
     },
     async oppdaterSak(id, i) {
@@ -59,7 +59,7 @@ function fakeLinear(teams = ['FRA', 'GR', 'MOBILE']) {
       const s = saker.get(id)
       if (i.title !== undefined) s.tittel = i.title
       if (i.description !== undefined) s.beskrivelse = i.description
-      if (i.stateId) s.tilstandType = i.stateId === 'tilstand-ferdig' ? 'completed' : 'backlog'
+      if (i.stateId) s.tilstandType = i.stateId
     },
     async vedlegg(issueId, { url, title, subtitle, metadata }) {
       await tikk()
@@ -83,10 +83,52 @@ function fakeGithub({ prer = {}, rod = new Set() } = {}) {
 }
 
 const stille = () => {}
-const kjorPr = (linear, p, action, { repo = p.html_url.split('/').slice(3, 5).join('/'), teamKey = 'FRA' } = {}) =>
-  kjor({ hendelse: 'pull_request', event: { action, pull_request: p }, repo, teamKey, linear, github: fakeGithub(), naa: NAA, logg: stille })
-const kjorPlan = (linear, repo, prer, { teamKey = 'FRA', rod } = {}) =>
-  kjor({ hendelse: 'schedule', event: {}, repo, teamKey, linear, github: fakeGithub({ prer: { [repo]: prer }, rod }), naa: NAA, logg: stille })
+async function kjorPr(linear, p, action, { repo = p.html_url.split('/').slice(3, 5).join('/'), teamKey = 'FRA', apne = action === 'closed' ? [] : [p] } = {}) {
+  const input = { hendelse: 'pull_request', event: { action, pull_request: p }, repo, teamKey, linear, github: fakeGithub({ prer: { [repo]: apne } }), naa: NAA, logg: stille }
+  await kjor({ ...input, modus: 'enkeltsaker' })
+  if (p.labels.some((label) => (label.name ?? label) === 'major')) await kjor({ ...input, modus: 'samlesak' })
+}
+async function kjorPlan(linear, repo, prer, { teamKey = 'FRA', rod } = {}) {
+  const input = { hendelse: 'schedule', event: {}, repo, teamKey, linear, github: fakeGithub({ prer: { [repo]: prer }, rod }), naa: NAA, logg: stille }
+  await kjor({ ...input, modus: 'enkeltsaker' })
+  await kjor({ ...input, modus: 'samlesak' })
+}
+
+test('en forsinket åpnehendelse bruker dagens PR-liste og lar den lukkede samlesaken stå', async () => {
+  const linear = fakeLinear()
+  const p = pr({ repo: 'o/a', labels: ['major'] })
+  await kjorPr(linear, p, 'opened')
+  await kjorPr(linear, { ...p, state: 'closed', merged: true }, 'closed')
+  await kjorPr(linear, p, 'opened', { apne: [] })
+  const [samlesak] = linear.alle()
+  assert.equal(samlesak.tilstandType, 'completed')
+  assert.ok(!samlesak.beskrivelse.includes(p.html_url))
+})
+
+test('planlagt kjøring samler åpne majors per repo og holder sikkerhets-PR-er utenfor', async () => {
+  const linear = fakeLinear()
+  const a = pr({ repo: 'o/a', nr: 1, labels: ['major'] })
+  const b = pr({ repo: 'o/a', nr: 2, labels: ['major'] })
+  const c = pr({ repo: 'o/a', nr: 3, labels: ['major', 'security'] })
+  const d = pr({ repo: 'o/b', nr: 4, labels: ['major'] })
+  await Promise.all([kjorPlan(linear, 'o/a', [a, b, c]), kjorPlan(linear, 'o/a', [a, b, c])])
+  await kjorPlan(linear, 'o/b', [d])
+  const [samlesak, annetRepo] = linear.alle()
+  assert.equal(linear.alle().length, 2)
+  assert.equal(samlesak.tittel, 'Major-oppdateringer: o/a')
+  assert.equal(samlesak.tilstandType, 'backlog')
+  assert.ok(samlesak.beskrivelse.includes(a.html_url))
+  assert.ok(samlesak.beskrivelse.includes(b.html_url))
+  assert.ok(!samlesak.beskrivelse.includes(c.html_url))
+  assert.equal(annetRepo.tittel, 'Major-oppdateringer: o/b')
+  await kjorPlan(linear, 'o/a', [b, c])
+  assert.ok(!samlesak.beskrivelse.includes(a.html_url))
+  await kjorPlan(linear, 'o/a', [c])
+  assert.equal(samlesak.tilstandType, 'completed')
+  await kjorPlan(linear, 'o/a', [a, c])
+  assert.equal(samlesak.tilstandType, 'backlog')
+  assert.equal(linear.alle().length, 2)
+})
 
 // ---------- rene funksjoner ----------
 
@@ -147,16 +189,23 @@ test('a) sikkerhets-PR uten major: opened og labeled lager ingen sak', async () 
   assert.equal(linear.alle().length, 0)
 })
 
-test('a) major lager fortsatt sak med en gang (uendret), også sikkerhets-major', async () => {
+test('a) major oppdaterer samlesaken og sikkerhets-major lager egen Triage-sak', async () => {
   const linear = fakeLinear()
-  await kjorPr(linear, pr({ nr: 1, labels: ['dependencies', 'major'] }), 'opened')
-  await kjorPr(linear, pr({ nr: 2, labels: ['security', 'major'] }), 'opened')
-  await kjorPr(linear, pr({ nr: 2, labels: ['security', 'major'] }), 'labeled')
+  const a = pr({ nr: 1, labels: ['dependencies', 'major'] })
+  const b = pr({ nr: 2, labels: ['major'] })
+  const sikkerhet = { ...b, labels: ['security', 'major'] }
+  await kjorPr(linear, a, 'opened')
+  await kjorPr(linear, b, 'opened', { apne: [a, b] })
+  assert.ok(linear.alle()[0].beskrivelse.includes(b.html_url))
+  await kjorPr(linear, sikkerhet, 'labeled', { apne: [a, sikkerhet] })
+  await kjorPr(linear, sikkerhet, 'labeled', { apne: [a, sikkerhet] })
   const [major, sikkerhetMajor] = linear.alle()
-  assert.equal(linear.alle().length, 2, 'labeled etter opened gir ikke ny sak')
-  assert.match(major.tittel, /^Major-oppdatering: chore\(deps\)/)
+  assert.equal(linear.alle().length, 2)
+  assert.equal(major.tilstandType, 'backlog')
   assert.equal(major.prioritet, 3)
+  assert.ok(!major.beskrivelse.includes(b.html_url))
   assert.match(sikkerhetMajor.tittel, /^Sikkerhetsfiks: /)
+  assert.equal(sikkerhetMajor.tilstandType, 'triage')
   assert.equal(sikkerhetMajor.prioritet, 2)
 })
 
@@ -166,6 +215,7 @@ test('a) planlagt kjøring: grønn PR under 48 t gir ingen sak, 48 t gir sak, r�
   assert.equal(linear.alle().length, 0)
   await kjorPlan(linear, 'Framtidmedia-no/Elavit', [pr({ timer: 49 })])
   assert.equal(linear.alle().length, 1)
+  assert.equal(linear.alle()[0].tilstandType, 'triage')
   const rod = 'b'.repeat(40)
   const linear2 = fakeLinear()
   await kjorPlan(linear2, 'Framtidmedia-no/Norbruk', [pr({ repo: 'Framtidmedia-no/Norbruk', nr: 7, timer: 2, sha: rod })], { rod: new Set([rod]) })
@@ -245,7 +295,7 @@ test('b) sårbarhetssaken lukkes når siste PR merges, med kommentar for hver', 
   await kjorPlan(linear, 'o/b', [b])
   await kjorPr(linear, { ...a, merged: true }, 'closed')
   let [sak] = linear.alle()
-  assert.equal(sak.tilstandType, 'backlog', 'o/b er fortsatt åpen')
+  assert.equal(sak.tilstandType, 'triage', 'o/b er fortsatt åpen')
   assert.equal(sak.vedlegg.get(a.html_url).metadata.tilstand, 'merget')
   await kjorPr(linear, { ...b, merged: true }, 'closed')
   ;[sak] = linear.alle()
@@ -261,18 +311,23 @@ test('b) PR lukket uten merge: kommentar, saken står åpen', async () => {
   await kjorPlan(linear, 'o/a', [a])
   await kjorPr(linear, { ...a, merged: false }, 'closed')
   const [sak] = linear.alle()
-  assert.equal(sak.tilstandType, 'backlog')
+  assert.equal(sak.tilstandType, 'triage')
   assert.match(sak.kommentarer[0], /lukket uten merge/)
 })
 
-test('b) per-PR-sak (major) lukkes når PR-en merges', async () => {
+test('b) en eldre per-PR-sak for major lukkes fortsatt ved merge', async () => {
   const linear = fakeLinear()
   const m = pr({ nr: 3, labels: ['major'] })
-  await kjorPr(linear, m, 'opened')
+  const gammel = await linear.lagSak({ teamId: 'team-FRA', title: 'Major-oppdatering: gammel', stateId: 'triage' })
+  await linear.vedlegg(gammel.id, { url: m.html_url, title: 'PR #3', metadata: { dependencySak: 'pr' } })
+  const meldtFeil = await linear.lagSak({ teamId: 'team-FRA', title: 'Meld feil', stateId: 'triage' })
+  await linear.vedlegg(meldtFeil.id, { url: m.html_url, title: 'PR #3', metadata: {} })
   await kjorPr(linear, { ...m, merged: true }, 'closed')
-  const [sak] = linear.alle()
+  const [sak, manuell] = linear.alle()
   assert.equal(sak.tilstandType, 'completed')
   assert.match(sak.kommentarer[0], /merget/)
+  assert.equal(manuell.tilstandType, 'triage')
+  assert.deepEqual(manuell.kommentarer, [])
 })
 
 test('b) lukket sårbarhetssak gjenåpnes når en ny PR for samme sårbarhet havner der', async () => {
@@ -283,7 +338,7 @@ test('b) lukket sårbarhetssak gjenåpnes når en ny PR for samme sårbarhet hav
   assert.equal(linear.alle()[0].tilstandType, 'completed')
   await kjorPlan(linear, 'o/c', [pr({ repo: 'o/c', nr: 4, timer: 50 })])
   const [sak] = linear.alle()
-  assert.equal(sak.tilstandType, 'backlog')
+  assert.equal(sak.tilstandType, 'triage')
   assert.match(sak.tittel, /i 2 repoer$/)
 })
 
@@ -352,6 +407,12 @@ test('linearKlient: ukjent sak gir null, ID sendes til issueCreate, data går ba
 })
 
 // ---------- workflowet ----------
+
+test('workflowet kjører samlesynk i samme kø per repo for alle hendelser', () => {
+  const wf = readFileSync(new URL('../.github/workflows/dependency-sak.yml', import.meta.url), 'utf8')
+  assert.match(wf, /group: cw-dependency-sak-\$\{\{ github\.repository \}\}-\$\{\{ matrix\.modus == 'samlesak' && 'samlesak' \|\| github\.event\.pull_request\.number \|\| github\.event_name \}\}\n\s+cancel-in-progress: false/)
+  assert.match(wf, /MODUS: \$\{\{ matrix\.modus \}\}/)
+})
 
 test('workflowet: ubetrodd PR-data aldri i ${{ }} i run:, minste rettigheter, egne engangs-VM-er bak fork- og eiervakt', () => {
   const wf = readFileSync(new URL('../.github/workflows/dependency-sak.yml', import.meta.url), 'utf8')
